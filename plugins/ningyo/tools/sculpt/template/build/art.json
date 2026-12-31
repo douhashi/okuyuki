@@ -1,0 +1,86 @@
+{
+  "image": "../design/turnaround.png",
+  "metres_per_pixel": 0.0009134,
+  "ground": 1987,
+  "hands": 0.43,
+  "skip": [],
+  "views": {
+    "front": { "middle": 793, "across": [1, 0, 0], "toward": [0, 0, 1] },
+    "left": {
+      "middle": 1747,
+      "across": [0, 0, -1],
+      "toward": [1, 0, 0],
+      "face": [1.4155, 1.5505]
+    },
+    "back": { "middle": 2713, "across": [-1, 0, 0], "toward": [0, 0, -1] },
+    "right": {
+      "middle": 3691,
+      "across": [0, 0, 1],
+      "toward": [-1, 0, 0],
+      "face": [1.4155, 1.5505]
+    }
+  },
+  "face": {
+    "image": "../design/face.png",
+    "metres_per_pixel": 0.0001723,
+    "middle": 1027,
+    "chin": 1.4113,
+    "chin_row": 1723,
+    "box": [487, 978, 1567, 1753],
+    "eyes": [1145, 1038, 1449, 1295],
+    "iris": "#7288ae",
+    "eye_shift": [0, 0],
+    "mouth": [1034, 1475, 1180, 1572]
+  },
+  "hand": {
+    "length": 0.1417,
+    "spread": { "Index": 4, "Ring": -4, "Little": -8 }
+  },
+  "body": {
+    "apart": [
+      ["Shirt", "Pants"],
+      ["Shirt", "Hand"],
+      ["Leg", "Pants"],
+      ["Leg", "Shoe"],
+      ["Hair", "Skin"],
+      ["Hair", "Shirt"]
+    ],
+    "fit": {
+      "legs": { "range": [0.13, 0.6] },
+      "torso": { "range": [0.95, 1.16], "cloth": 0.02 },
+      "chest": { "range": [1.2, 1.27], "cloth": 0.01 },
+      "forearms": { "range": [0.385, 0.455] }
+    },
+    "parts": {
+      "neck": { "kind": "skin", "materials": ["Skin"], "height": [1.345, 1.4] },
+      "arms": { "kind": "skin", "materials": ["Hand"], "height": [1.05, 1.15] },
+      "legs": { "kind": "skin", "materials": ["Leg"], "height": [0.17, 0.6] },
+      "shirt": { "kind": "clothes", "materials": ["Shirt"] },
+      "shorts": { "kind": "clothes", "materials": ["Pants"] },
+      "shoes": { "kind": "clothes", "materials": ["Shoe"] }
+    },
+    "face": {
+      "marks": {
+        "low": 1.4185,
+        "ear": 1.4495,
+        "brow": 1.5247,
+        "nose": 1.47022,
+        "mouth": 1.44479,
+        "chin": 1.4113,
+        "eye": [
+          [0.0261, 1.50061],
+          [0.06695, 1.50829],
+          [0.0469, 1.51663],
+          [0.04635, 1.48679]
+        ],
+        "tip": 0.0933
+      },
+      "low": 1.4255,
+      "skip": [
+        [0.0466, 1.5031, 0.033, 0.026],
+        [0, 1.4702, 0.02, 0.03],
+        [0, 1.4448, 0.026, 0.016]
+      ]
+    }
+  }
+}

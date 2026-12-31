@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>ningyo viewer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/main.ts"></script>
+</head>
+<body>
+<main>
+  <canvas id="view"></canvas>
+  <p id="error" role="alert" hidden></p>
+  <div id="transport">
+    <button id="play" type="button">Play</button>
+    <button id="back" type="button" aria-label="Back 1 frame">◀</button>
+    <button id="next" type="button" aria-label="Forward 1 frame">▶</button>
+    <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Playback position">
+    <output id="time">0.00 / 0.00 s</output>
+    <label><input id="loop" type="checkbox" checked>Loop</label>
+  </div>
+</main>
+<aside>
+  <section>
+    <label class="field">Model<select id="model"></select></label>
+    <label class="field">Motion<select id="motion"></select></label>
+  </section>
+  <section id="cameras">
+    <h2>Viewing direction</h2>
+    <div class="row">
+      <button type="button" data-view="full">Full body</button>
+      <button type="button" data-view="face">Face</button>
+      <button type="button" data-view="side">Side</button>
+      <button type="button" data-view="back">Back</button>
+      <button type="button" data-view="upper">Waist up</button>
+    </div>
+    <h2>Same pose as the design sheets</h2>
+    <div class="row">
+      <button type="button" data-view="art-front">Front</button>
+      <button type="button" data-view="art-left">Left</button>
+      <button type="button" data-view="art-back">Back</button>
+      <button type="button" data-view="art-right">Right</button>
+    </div>
+  </section>
+  <section>
+    <h2>Expressions</h2>
+    <label class="check"><input id="blink" type="checkbox" checked>Blink automatically</label>
+    <label class="check"><input id="gaze" type="checkbox">Look at the camera</label>
+    <div id="expressions"></div>
+    <button id="reset" type="button">Reset expressions</button>
+  </section>
+  <section id="accessories" hidden>
+    <h2>Accessories</h2>
+    <div></div>
+  </section>
+  <section>
+    <h2>Overlays</h2>
+    <label class="check"><input id="bones" type="checkbox">Bones</label>
+    <label class="check"><input id="springs" type="checkbox">Spring bones and colliders</label>
+  </section>
+  <section>
+    <h2>Model information</h2>
+    <dl id="info"></dl>
+  </section>
+</aside>
+</body>
+</html>

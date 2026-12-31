@@ -1,0 +1,12 @@
+{
+  "name": "okuyuki",
+  "description": "Turn your character art into a 3D avatar with Claude Code",
+  "owner": { "name": "El Fuse, Inc." },
+  "plugins": [
+    {
+      "name": "ningyo",
+      "source": "./plugins/ningyo",
+      "description": "Turns the design sheets of your character into a VRM 1.0 avatar with expressions, swinging hair and motions, for VTubers and game developers. Also helps you decide the character and get the drawings made"
+    }
+  ]
+}

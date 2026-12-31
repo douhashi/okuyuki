@@ -1,0 +1,11 @@
+# Settings of each environment
+.env
+.env.*
+.envrc
+
+# Work in progress and caches of the tools
+.tmp/
+
+# Dependencies and builds
+node_modules/
+__pycache__/

@@ -1,0 +1,24 @@
+#!/bin/sh
+# The entry point of the tools. Running `ningyo` alone prints the list of commands.
+# Claude Code adds the bin/ folder of the plugin to the PATH of Claude's Bash. In your own terminal and in CI, add this folder to the PATH.
+# This file only checks that Node.js exists. tools/ningyo.mjs checks its version, and tools/needs.ts checks the other requirements.
+here=$0
+while [ -h "$here" ]; do
+  to=$(readlink "$here")
+  case $to in
+    /*) here=$to ;;
+    *) here=${here%/*}/$to ;;
+  esac
+done
+root=$(CDPATH='' cd "${here%/*}/.." && pwd)
+if command -v node >/dev/null 2>&1; then
+  exec node "$root/tools/ningyo.mjs" "$@"
+fi
+{
+  echo '✗ Node.js was not found. Install 22.18 or a later 22.x version, or 24 or later: https://nodejs.org/'
+  for tool in git uv; do
+    command -v "$tool" >/dev/null 2>&1 || echo "✗ $tool was not found either. After you install Node.js, \`ningyo doctor\` shows how to install it"
+  done
+  echo 'In Claude Code, /ningyo:project-setup guides you from checking to installing.'
+} >&2
+exit 1

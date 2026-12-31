@@ -4,7 +4,7 @@
 
 Give [Claude Code](https://github.com/anthropics/claude-code) the design sheets of your character. The `ningyo` plugin turns them into a VRM 1.0 avatar that blinks, talks, smiles and moves in its own way. You do not need to know any 3D software. No drawings yet? Start from an idea.
 
-![A model made with ningyo. From the left: front, waving, back, close-up of the face](plugins/ningyo/docs/images/model.webp)
+https://github.com/user-attachments/assets/8fd5ba41-0010-4119-8a52-01813effa444
 
 ```sh
 claude plugin marketplace add elfuse-jp/okuyuki
@@ -13,10 +13,12 @@ claude plugin install ningyo@okuyuki
 
 Restart Claude Code, open an empty folder, and run `/ningyo:project-setup`.
 
+![A model made with ningyo. From the left: front, waving, back, close-up of the face](plugins/ningyo/docs/images/model.webp)
+
 ## For VTubers
 
 - **A standard VRM 1.0 file.** Use it in VTuber apps that support the format, such as Warudo, VNyan and 3tene V PRO.
-- **A face that acts.** 5 expressions (happy, relaxed, sad, angry, surprised), blinking and 5 mouth shapes (a, i, u, e, o).
+- **A face that acts.** 5 expressions (happy, relaxed, sad, angry, surprised), blinking and 5 mouth shapes (ah, ee, oo, eh, oh).
 - **Winks.** Each eye can also close on its own.
 - **Hair that swings** when the character moves.
 - **Motions included.** Waving and 9 other motions as VRMA files, plus motions made to suit your character.
@@ -30,6 +32,8 @@ Restart Claude Code, open an empty folder, and run `/ningyo:project-setup`.
 ## How it works
 
 You talk with Claude Code, and it does the modeling.
+
+![The 11 steps from character art to a 3D avatar: art, measure, body, hands, clothes, face, eyes, hair, paint, bones and details. On the right, the finished avatar waves](images/steps.webp)
 
 - **It starts before the drawings.** It asks you questions until the character is clear, then writes an instruction for each drawing. Draw it yourself, commission an artist, or use any image tool.
 - **It models in code.** No 3D generation service is used. The body, face, hair and clothes are measured from your design sheets and modeled step by step.

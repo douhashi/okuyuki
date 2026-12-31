@@ -1,6 +1,6 @@
 {
   "name": "ningyo",
-  "version": "0.10.3",
+  "version": "0.10.4",
   "description": "Turns the design sheets of your character into a VRM 1.0 avatar with expressions, swinging hair and motions, for VTubers and game developers. Also helps you decide the character and get the drawings made",
   "author": { "name": "El Fuse, Inc." },
   "license": "MIT"

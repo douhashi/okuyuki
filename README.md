@@ -1,8 +1,14 @@
 # okuyuki
 
+English | [日本語](README.ja.md)
+
 **Your character art, ready to stream in 3D.**
 
-Give [Claude Code](https://github.com/anthropics/claude-code) the design sheets of your character. The `ningyo` plugin turns them into a VRM 1.0 avatar that blinks, talks, smiles and moves in its own way. You do not need to know any 3D software. No drawings yet? Start from an idea.
+Give [Claude Code](https://github.com/anthropics/claude-code) the design sheets of your character. The `ningyo` plugin turns them into a VRM 1.0 avatar that blinks, talks, smiles and moves in its own way. No drawings yet? Start from an idea.
+
+- **No 3D software needed.** You do not need Blender or any other 3D software to make the model.
+- **A separate agent checks each modeling step.** One agent makes the part. Another agent checks it with numbers and images.
+- **Made from code, so you can rebuild it.** The same inputs and the same tools version give the same model. On a different kind of CPU, the file can differ slightly.
 
 https://github.com/user-attachments/assets/8fd5ba41-0010-4119-8a52-01813effa444
 
@@ -26,7 +32,7 @@ Restart Claude Code, open an empty folder, and run `/ningyo:project-setup`.
 ## For game developers
 
 - **Take it to your tools.** VRM is an open format, and there are add-ons that import it into Unity and Blender.
-- **The shapes are code.** Change the hair or the sleeves later, and build the model again. The code, the settings and the check records stay in your repository.
+- **Change it later.** Edit the code for the hair or the sleeves, and build the model again. The code, the settings and the check records stay in your repository.
 - **Your model, your terms.** You decide the terms of use of the models you make, and they are written into the file.
 
 ## How it works
@@ -36,8 +42,8 @@ You talk with Claude Code, and it does the modeling.
 ![The 11 steps from character art to a 3D avatar: art, measure, body, hands, clothes, face, eyes, hair, paint, bones and details. On the right, the finished avatar waves](images/steps.webp)
 
 - **It starts before the drawings.** It asks you questions until the character is clear, then writes an instruction for each drawing. Draw it yourself, commission an artist, or use any image tool.
-- **It models in code.** No 3D generation service is used. The body, face, hair and clothes are measured from your design sheets and modeled step by step.
-- **A second pair of eyes checks every step.** The agent that makes a part never approves it. Another agent compares it with your design sheets from many directions, and sends it back if something is off.
+- **No 3D generation service is used.** The body, face, hair and clothes are measured from your design sheets and modeled step by step.
+- **Checks look from many directions.** Parts are compared with your design sheets and 3D references. A part with a problem goes back for a fix before the next step. You approve the final look.
 
 ## Usage
 

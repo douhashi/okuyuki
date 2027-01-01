@@ -2,7 +2,7 @@
 // Usage: ningyo run tools/model/strain.ts <model name> <motion.vrma,...> <ratio of the time,...> <material>/<material> ... fold/<material> ... hole/<material>+<material> ...
 // hole prints the area (mm²) of holes in the cloth where the background shows through, when the surfaces of the listed materials are seen from many directions. The height and width of the first material decide the range to look at.
 // Adding :left or :right after a material looks only at the character's own left or right part (for example Shoe:left/Shoe:right). Adding @ and part of a bone name looks only at the places that mainly follow that bone (for example Hoodie@LowerArm, Hoodie@hips|spine|chest).
-// sink/<material>/<material> prints how deep (mm) the surface of the first material goes behind the surface of the second one. It shows whether they only touch or one is buried in the other.
+// sink/<material>/<material> prints how deep (mm) the surface of the first material goes behind the surface of the second one. It shows whether they only touch or one is buried in the other. It counts only the places that are reached from an intersection of the two surfaces by staying behind the second one, so a separate part that is completely buried and intersects nothing is not counted.
 // loose/<material>+<connected material>/<material>+<material>+... looks at the first material (such as the temples of glasses) from the side and from diagonally in front. It prints the length (mm) of pieces that look separated from the connected material, because the materials at the end (such as hair) hide the part between.
 // The coordinates are positions (m) after moving. The point at the feet, in the middle of the body, is 0.
 import { existsSync } from "node:fs";
@@ -180,7 +180,7 @@ function through(
 }
 
 const CELL = 0.012;
-/** The points where the surfaces a and b intersect. One for each pair of triangles. */
+/** The places where the surfaces a and b intersect: the point, and where the triangle starts in a. One for each pair of triangles. */
 export function meet(a: Float32Array, b: Float32Array) {
   const span = (t: Float32Array, i: number, k: number) => [
     Math.min(t[i + k], t[i + 3 + k], t[i + 6 + k]),
@@ -201,7 +201,7 @@ export function meet(a: Float32Array, b: Float32Array) {
       if (some) some.push(i);
       else grid.set(key, [i]);
     });
-  const out: Vector3[] = [];
+  const out: { at: Vector3; triangle: number }[] = [];
   const all = [0, 1, 2].map((k) => {
     let [low, high] = [Infinity, -Infinity];
     for (let i = k; i < b.length; i += 3) {
@@ -239,7 +239,7 @@ export function meet(a: Float32Array, b: Float32Array) {
         const hit =
           through(a, i + p, i + q, b, j) ?? through(b, j + p, j + q, a, i);
         if (!hit) continue;
-        out.push(hit);
+        out.push({ at: hit, triangle: i });
         break;
       }
     }
@@ -250,8 +250,8 @@ export function meet(a: Float32Array, b: Float32Array) {
 /** How deep to search for sinking (m). Places deeper than this are not counted, because there is no surface nearby. */
 const REACH = 0.06;
 const RINGS = 4;
-/** The largest depth (mm) that a vertex of surface a goes behind surface b, and its place. */
-export function sink(a: Float32Array, b: Float32Array) {
+/** The largest depth (mm) that a vertex of surface a goes behind surface b, and its place. If starts (where triangles start in a) is given, counts only the vertices reached from them along the edges of a without leaving the back of b. */
+export function sink(a: Float32Array, b: Float32Array, starts?: number[]) {
   const grid = new Map<number, number[]>();
   const key = (x: number, y: number, z: number) =>
     ((x + 512) * 1024 + y + 512) * 1024 + z + 512;
@@ -276,15 +276,9 @@ export function sink(a: Float32Array, b: Float32Array) {
         }
     faces.push({ face, normal: face.getNormal(new Vector3()) });
   }
-  const worst = { depth: 0, at: new Vector3() };
-  const done = new Set<string>();
   const on = new Vector3();
-  for (let i = 0; i < a.length; i += 3) {
-    const name = `${a[i]},${a[i + 1]},${a[i + 2]}`;
-    if (done.has(name)) continue;
-    done.add(name);
-    if (done.size % 3) continue; // the vertices are dense, so skipping some does not change the depth
-    const p = new Vector3().fromArray(a, i);
+  /** The distance to the nearest place of b, and how directly p is behind it (1: straight behind, negative: in front). */
+  const nearest = (p: Vector3) => {
     const [x, y, z] = p.toArray().map(cell);
     let [best, side] = [REACH, 1];
     // Widen the search from the nearest cells, and stop when it is certain that no surface is closer
@@ -301,13 +295,70 @@ export function sink(a: Float32Array, b: Float32Array) {
               side = far ? on.sub(p).dot(faces[j].normal) / far : 0;
             }
         }
+    return { best, side };
+  };
+  /** The vertices at different positions, in the order of a, and which of them each corner of the triangles is. */
+  const points: Vector3[] = [];
+  const corners: number[] = [];
+  const numbers = new Map<string, number>();
+  for (let i = 0; i < a.length; i += 3) {
+    const name = `${a[i]},${a[i + 1]},${a[i + 2]}`;
+    const n = numbers.get(name) ?? points.length;
+    if (n === points.length) {
+      numbers.set(name, n);
+      points.push(new Vector3().fromArray(a, i));
+    }
+    corners.push(n);
+  }
+  const reached =
+    starts &&
+    spread(
+      corners,
+      starts.map((i) => i / 3),
+      (n) => {
+        const { best, side } = nearest(points[n]);
+        return side > 0 && best < REACH;
+      },
+    );
+  const worst = { depth: 0, at: new Vector3() };
+  // The vertices are dense, so looking at every third one does not change the depth
+  for (let n = 2; n < points.length; n += 3) {
+    if (reached && !reached.has(n)) continue;
+    const { best, side } = nearest(points[n]);
     // Count only the points directly behind a surface. For a point floating outside the edge of the cloth, the nearest place is the edge, so the direction is slanted
     if (side > 0.8 && best < REACH && best * 1000 > worst.depth) {
       worst.depth = best * 1000;
-      worst.at = p;
+      worst.at = points[n];
     }
   }
   return worst;
+}
+
+/** The vertices reached from the triangles in starts along the edges, passing only the vertices that inside accepts. corners has 3 vertices for each triangle. */
+function spread(
+  corners: number[],
+  starts: number[],
+  inside: (vertex: number) => boolean,
+) {
+  const around = new Map<number, number[]>();
+  for (const [i, n] of corners.entries()) {
+    const some = around.get(n);
+    const triangle = i - (i % 3);
+    if (some) some.push(triangle);
+    else around.set(n, [triangle]);
+  }
+  const seen = new Set<number>();
+  const reached = new Set<number>();
+  const todo = [...starts];
+  for (let i = todo.pop(); i !== undefined; i = todo.pop())
+    for (const n of corners.slice(i, i + 3)) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      if (!inside(n)) continue;
+      reached.add(n);
+      todo.push(...(around.get(n) ?? []));
+    }
+  return reached;
 }
 
 /** The difference between the directions of the triangles s and t (degrees). 0 for a degenerate triangle. */
@@ -627,8 +678,13 @@ export function measure(surfaces: Surface[], rule: string) {
   }
   if (a === "sink") {
     const [from, to] = [triangles(surfaces, b), triangles(surfaces, c)];
-    if (!meet(from, to).length) return { value: 0, note: "" };
-    const { depth, at } = sink(from, to);
+    const hits = meet(from, to);
+    if (!hits.length) return { value: 0, note: "" };
+    const { depth, at } = sink(
+      from,
+      to,
+      hits.map((hit) => hit.triangle),
+    );
     return { value: depth, note: `mm ${places([at])}` };
   }
   if (a === "loose") {
@@ -641,7 +697,10 @@ export function measure(surfaces: Surface[], rule: string) {
     return { value: length, note: `mm left-right ${turn}° ${places([at])}` };
   }
   const hits = meet(triangles(surfaces, a), triangles(surfaces, b));
-  return { value: hits.length, note: ` pairs ${places(hits)}` };
+  return {
+    value: hits.length,
+    note: ` pairs ${places(hits.map((hit) => hit.at))}`,
+  };
 }
 
 if (import.meta.main) {

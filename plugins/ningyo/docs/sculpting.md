@@ -74,6 +74,14 @@ Match the body reference (`reference/body.npz`). Check skin by its distance from
 
 Make overlapping cloth in order from the lowest surface, and push the upper cloth out by the distance to the lower cloth. In the reverse order, whichever you fix, the place that sinks in only moves.
 
+### Lower cloth hidden by upper cloth
+
+Even when the upper cloth has the weights of the cloth below it, the two move apart a little when the arm moves, and the lower cloth comes out. Draw the lower cloth in where the upper cloth hides it. The following values are for a short cape over a coat. Use them as a starting point.
+
+- Move the hidden points inward along their normals by up to 13 mm, and always stop 1 mm outside the body.
+- Start at the edges of the upper cloth, so that the lower cloth is unchanged where it shows. The depth grows from 0 to its full value between 4 and 28 mm from the front edge, and between 10 and 60 mm from the upper edge. At the hem, let it fade out under the frill.
+- Average the depth with the neighbors 12 times, and apply the limit of the body each time. Otherwise a step remains at the border of the hidden area.
+
 ### Hands
 
 Match the hand reference (`reference/hand.npz`). The check, `tools/sculpt/hand_check.py`, compares the T-pose and 3 shapes with bent fingers.
@@ -120,6 +128,24 @@ Split the hair into the following layers.
 - A hair strand has the shape of a leaf with a bulging cross section. It is thin at the root, widens in the middle and is pointed at the tip (`widths`). Sink the root slightly below the hair surface.
 - Do not make the strands beside the face the same on the left and right. On the side where the bangs are short, pull them back so that the forehead shows. On the long side, bring them forward so that no skin shows between them and the bangs.
 - Judge the amount of hair by the skin overlap in the profile. A check of only the outline and the colors does not show in its numbers that hair covers the face.
+
+### Long curls
+
+For a long tail of hair wound in a spiral, place every strand around one center line. The numbers are starting points.
+
+- **Table.** Keep the center (left-right, front-back), the half width and the half depth for each height, with a row every 2.5 to 5 cm. Read them from the front, side and back views.
+- **Strands.** Place each strand by its angle around the center and its distance as a ratio of the radius. The angle grows on the way down. Make one turn long at the root (0.6 m) and short at the tip (0.2 m).
+- **Tips.** Extend each strand with a curl that gets tighter toward its end. Where the strands come apart, wind only a few of them back, and try the thin ones first. If all of them wind the same way, the tips look stiff, like a rope. If many of the wide ones wind back, the tail looks like a woven basket. Two mixtures that worked: 3 of 9 thin strands wound back at 0.5 to 0.6 times the speed; and 2 of 7 wide strands wound back at 0.9 to 1.0 times the speed, with all thin strands wound the same way and only the curl at the tip reversed in 1 of 3.
+- **Weights.** Decide them only from the height, for all strands together. Then the strands keep their places relative to each other when the tail swings. Each bone has the weight 1 in the middle of its section, and changes linearly to the next one. Give the whole curl at a tip the weights of the one height where the curl begins, so that it keeps its round shape.
+
+### Braids
+
+Three strands woven along sine curves look like a row of feathers when the braid is large. Make a braid on the head from round lumps instead. The numbers are starting points.
+
+- Lay 2 rows of lumps side by side, 31 mm apart in each row, and shift one row by half of that distance. A lump has a half width of 11 mm and a half thickness of 9 mm, and is 1.36 times as long as the distance.
+- Let each lump run from the outer side to the middle line, and sink its inner end 3 mm under the next lump.
+- Lay a thin cord in the groove between the rows if the design sheets show one. Put a dark band under the lumps, so that no gap shows between the braid and the hair beside it.
+- For a thin braid that lies on other strands, 3 woven strands are enough. Measure the distance to the surface of the strands below it, smooth that distance along the braid, and lay the braid on it. At a fixed radius, it sinks in here and there and looks broken.
 
 ### Tied hair
 
@@ -198,7 +224,7 @@ How the eyes close and the lines for each emotion are in "Expressions".
 ### Sclera and iris
 
 - Place the sclera and the iris on **the surface of a very large sphere (radius 8 cm) centered on the eye bone**. Put the sclera 0.6 mm behind the iris, and attach only the iris to the eye bone. Wherever the gaze turns, the iris slides on the surface of the same sphere, so it does not sink into the sclera and does not go through a closed eyelid. If you lay them along the surface of the face, they intersect at the gaze limits.
-- **Place the center of the sphere so that the sphere lies on the iris surface of the reference.** If the center is above the iris, the iris faces down and moves back, away from the lower eyelid (5 mm in the second model). Then a white gap shows between the iris and the eyelid from above or diagonally.
+- **Place the center of the sphere so that the sphere lies on the iris surface of the reference.** If the center is above the iris, the iris faces down and moves back, away from the lower eyelid (5 mm in the second model). Then a white gap shows between the iris and the eyelid from above or diagonally. If you move the sphere forward, the eyelids have to stay in front of it too, open and closed (see "Closed eyes" in "Expressions").
 - Keep the surface of the sphere at least 1 mm behind the skin everywhere the iris can reach. **Do not model a deep-set eyeball as a solid.** It looks scary, like a doll.
 - Bring the edge of the sclera 3.5 mm around behind the eyelid, then bend it forward to the points of the eye edge in the skin. In blinks and in emotions, move it exactly as much as the edge. If you separate it from the edge, a hole shows between them from the diagonal or the side.
 - Decide how far the gaze can turn (`look_at` in `vrm.export`) to match the radius of the sphere. With a radius of 8 cm, 6.75 degrees left and right and 4.5 degrees up and down make the iris slide 9.4 mm and 6.3 mm.
@@ -244,7 +270,7 @@ Make an expression by **moving the position seen from the front (x, y) and placi
 | `cheek`, `jaw`, `pucker` | How far the cheeks rise, the jaw drops and the lips push out (m) |
 
 - **Eyelids.** Move the edge points to the line, keep the skin far away still, and connect the area between them like a stretched membrane (Laplace equation, `Lids`). If the movement is weakened only by the distance from the edge, the skin flips at the inner corner of the eye and black fragments appear. When the eye closes fully, the line of the eyelid crease comes down with it.
-- **Closed eyes.** Move the upper and lower eyelids to the same line. Do not lower it to the edge of the lower eyelid. Make it a shallow arc that connects the inner and outer corners. Swell the eyelid 1.2 mm forward to make room for the roundness of the iris. Shrink the ring at the edge of the sclera to the closing line too.
+- **Closed eyes.** Move the upper and lower eyelids to the same line. Do not lower it to the edge of the lower eyelid. Make it a shallow arc that connects the inner and outer corners. Swell the eyelid 1.2 mm forward to make room for the roundness of the iris. That is not enough when the sphere of the iris is moved forward, and the iris goes through the closed eyelid. So `push` in the template `face.py` also keeps the eyelid 0.6 mm in front of the sphere (`LID_ROOM`), over the range the iris reaches at the gaze limits, in every expression with `lid`. It does not change the neutral face. For open eyes, look at the check value "iris in front of the eyelid at the gaze limits". Half-closed eyes are not measured, and the iris can still come through there if the neutral face has too little room, so look at them in images with the gaze at its limits. Shrink the ring at the edge of the sclera to the closing line too.
 - **Eyes closed in a smile.** Make the blink an arc that curves downward and the smiling eyes an arc that curves upward, and keep the flicked lashes short. Put the line where the eyelids meet 1.4 mm above the line of the lashes. At the same height, the line of the lower eyelid and the lashes look like a double line. Raise the mouth corners and the cheeks too. Some scenes use only half of this expression, so also check that 50% does not look sleepy.
 - **Blinks of one eye.** Do not model them. The export (`tools/sculpt/vrm.py`) splits the blink at the middle of the face into `blinkLeft` and `blinkRight` (the character's own left and right). For this, the blink must not move the middle of the face, such as the bridge of the nose.
 - **Lashes.** Define them by the position along the line of the band and the distance from it, and place them again on the line of each expression. In a blink, fold the upper flicked lashes into the band, and show separate lashes that point down (`SPIKES`). If you turn the flicked lashes straight down, the outer corner of the eye splits in two.
@@ -296,7 +322,8 @@ They are set for each part in `look` of `build.py`.
 - **Limit which bones each part may use.** If head or leg bones mix into the jacket, the shoulders move when the head turns.
 - The numbers of smoothing passes used are 14 for the torso, 8 for the skin and tights, 3 for the forearms and 20 for the waist of the skirt. More passes make it bend more softly, and fewer passes keep the shape better.
 - For the elbow of a sleeve, even a thin one, do not copy from the body reference. Decide how the weight is split between the upper arm and the forearm only from the position along the axis of the sleeve, and change it over 7 cm to each side (`elbowed` in `build.py`). If you copy, it changes over a short distance, the texture on the outside of the bend stretches nearly 3 times, and the lines and shading tear. Use the same method for a forearm hidden in a sleeve. If they are different, skin shows on the inside of the bend. `tools/sculpt/bend_check.py` measures the stretch and how much the lines bend.
-- For overlapping cloth (shirt, collar), copy the weights of the cloth below (`worn`). If you compute them separately, the cloth sinks in when the shoulder is raised.
+- For overlapping cloth (shirt, collar), copy the weights of the cloth below (`worn`). If you compute them separately, the cloth sinks in when the shoulder is raised. Where the upper cloth hides the lower one, also draw the lower one in ([Lower cloth hidden by upper cloth](#lower-cloth-hidden-by-upper-cloth)).
+- For a frill sewn to a hem, store at each point its position along the columns of the hem as a decimal number. Blend the weights of the 2 columns beside it linearly. With only the nearest column, the weights change in steps and the folds tear.
 - At the crotch of short pants, only the ends do not fully close when the legs are together, and the background shows through from front to back. Put one piece of cloth across the inside, and extend it into the cloth of both legs. If you blend and join the cloth itself, the end of the seam becomes uneven like teeth.
 - Where a low step appears during movement, such as the tops of the legs, remove the line with the outline thickness texture. If the line shows, it looks like a crack in the cloth.
 - When weights copied from the left and right shoulders meet in the middle of the chest, the cloth folds vertically. Fill the band in the middle smoothly from the values around it.
@@ -307,7 +334,7 @@ They are set for each part in `look` of `build.py`.
 ## Swinging parts (spring bones, `swing.py`)
 
 - Hair: 8 chains at the sides and back, and one for each strand of the bangs and beside the face. Each has 3 or 4 joints. Make the root stiff and the tip softer (45% less at the tip).
-- Skirt: 16 bone chains, one every 22.5 degrees, from the waist to the hem. With 10, the legs come out between them.
+- Skirt: 16 bone chains, one every 22.5 degrees, from the waist to the hem. With 10, the legs come out between them. Name them in the order around the hem, with a number at the end (`skirt` in [Which check covers what](pipeline.md#which-check-covers-what)).
 - Split the weights of the surface between the 2 bone chains closest in direction (`spread`). If you attach it to only one, it looks folded at the border between bone chains.
 - For a tail tied high, use a stiffness of 1.5 and include the head in the colliders (because it is one bone chain and its root is away from the head). Give the overlay copy of the eyebrows on the bangs the same weights as the bangs.
 - Colliders: neck and shoulders (for the hair); thighs, shins and hips (for the skirt). Make them slightly thinner than the real body, and place them inside the surface. Do not include the head and arms in the colliders for loose hair. With the head, the strands jump. With the arms, the hair is knocked away every time a hand moves.

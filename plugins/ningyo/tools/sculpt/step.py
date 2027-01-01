@@ -7,6 +7,7 @@
 Usage: ningyo run tools/sculpt/step.py <ready|pass|status|judge|recheck> <character folder name> [step; for judge: approve, revise or waive] [note for judge]
 ready: check that the materials and references are in place, the design sheets meet the requirements (design.py), the references were made from the current design sheets, and the earlier steps have passed. Exits with 1 if anything is missing.
 pass: run ready, then run only the checks of that step. If they pass, write the values and the VRM hash to characters/<name>/progress.json. If they fail, delete the record of the step and exit with 1.
+If a value could not be measured (infinity or NaN), the step fails too, but its record stays, with null as that value, and needs a re-check. So progress.json shows what could not be measured.
 judge: record the verdict of the visual review from many directions, with a note, for the VRM that passed the final checks. waive is for when the person who ordered the model decided to ship it with a flaw left in.
 status: list each step as passed, needs re-check or not done, so you can see which step comes next. If final has passed, also list the steps whose record was made with an older VRM. If final was checked with a different tools version, show both versions.
 recheck: when the tools version has changed, rebuild the VRM. If it is the same as the kept one, only update the recorded version. If the hash differs but the differences are within rounding error (the tolerances in same.py), it counts as the same and the VRM is not replaced.
@@ -16,6 +17,7 @@ A record becomes needs re-check when the references are rebuilt. The project's c
 
 import hashlib
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -85,7 +87,8 @@ class Work:
         self.art = json.loads(self.config.read_text()) if self.config.exists() else None
         # Only a character with hand settings (hand in art.json) has a hand reference. Models made before the hand step existed do not have one
         self.references = [self.at / f"reference/{k}.npz" for k in ("body", "head", *(["hand"] if self.art is None or "hand" in self.art else []))]
-        self.done = json.loads(self.book.read_text()) if self.book.exists() else {}
+        # Versions before 0.10.5 wrote Infinity and NaN, which are not JSON. They mean the same as null
+        self.done = json.loads(self.book.read_text(), parse_constant=lambda _: None) if self.book.exists() else {}
 
     def source(self):
         """One hash of everything the character's references are made from."""
@@ -116,6 +119,8 @@ class Work:
             return "needs re-check", "the design sheets or the measurements changed" if step == "reference" else "the references changed"
         if step == "reference" and self.done[step]["reference_hash"] != self.reference():
             return "needs re-check", "the reference files differ from the ones that were checked"
+        if lost := unmeasurable(self.done[step].get("design_values", {})):
+            return "needs re-check", f"could not be measured: {', '.join(lost)}"
         if step == "final" and (not self.vrm.exists() or self.done[step]["vrm_hash"] != md5(self.vrm)):
             return "needs re-check", "the VRM differs from the one that was checked"
         if step in ("motion", "final") and self.done[step].get("motions_hash") != self.motion():
@@ -129,18 +134,23 @@ class Work:
         return "passed", ""
 
     def passed(self, step, values):
-        """Make the record of a step that passed its checks. If the VRM is the same, the visual review stays valid."""
+        """Make the record of a step that passed its checks, or that has values that could not be measured (None). If it passed and the VRM is the same, the visual review stays valid."""
         old = self.done.get(step, {})
         entry = {"tools_version": VERSION} if step == "final" else {}
         entry |= {"source_hash": self.source(), "reference_hash": self.reference()} if step == "reference" else {"source_hash": self.reference(), "vrm_hash": md5(self.vrm)}
         entry |= {"motions_hash": self.motion()} if STEPS[step].get("motion") else {}
         entry |= {"design_values": values} if values else {}
-        if "visual_review" in old and old["vrm_hash"] == entry["vrm_hash"]:
+        if "visual_review" in old and not unmeasurable(values or {}) and old["vrm_hash"] == entry["vrm_hash"]:
             entry["visual_review"] = old["visual_review"]
         self.done[step] = entry
 
     def write(self):
-        self.book.write_text(json.dumps({k: self.done[k] for k in STEPS if k in self.done}, ensure_ascii=False, indent=2) + "\n")
+        self.book.write_text(json.dumps({k: self.done[k] for k in STEPS if k in self.done}, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
+
+
+def unmeasurable(values):
+    """The names of the values that could not be measured."""
+    return [name for name, v in values.items() if v is None]
 
 
 def sheet(config):
@@ -154,7 +164,8 @@ def sheet(config):
     tall, foot = [], []
     for v in d.views.values():
         n = round(d.tall * (0.40 if v["across"][0] else 0.18) / d.k)
-        rows = np.flatnonzero(d.mask[:, max(0, v["middle"] - n) : v["middle"] + n].any(1))
+        mid = round(v["middle"])
+        rows = np.flatnonzero(d.mask[:, max(0, mid - n) : mid + n].any(1))
         tall.append((rows[-1] - rows[0]) * d.k * 1000)
         foot.append(abs(rows[-1] + 1 - d.ground) * d.k * 1000)
     return verdict(dict(zip(SHEET, (float(np.ptp(tall)), float(max(foot))))), SHEET)
@@ -223,7 +234,7 @@ def run(*command):
 
 
 def verify(work, step):
-    """Run the checks of the step and return (failed or not, values to record)."""
+    """Run the checks of the step and return (failed or not, values to record). A value that could not be measured is None."""
     rule, here = STEPS[step], Path(__file__).parent
     if step == "reference":
         return run(*NINGYO, "model:reference", work.name).wait() != 0, {}
@@ -285,7 +296,7 @@ def verify(work, step):
     from quality import judge, limits
 
     print("design sheets")
-    return judge(seen, limits("design", work.art)) or bad, {k: round(v, 3) for k, v in seen.items()}
+    return judge(seen, limits("design", work.art)) or bad, {k: round(v, 3) if math.isfinite(v) else None for k, v in seen.items()}
 
 
 def unchecked(work):
@@ -393,7 +404,7 @@ def main(what, name, step=None, note=""):
         print("✗ there are no measurements (build/art.json) yet")
         return True
     bad, values = verify(work, step)
-    if bad:
+    if bad and not unmeasurable(values):
         work.done.pop(step, None)
     else:
         work.passed(step, values)

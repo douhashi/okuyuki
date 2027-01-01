@@ -173,6 +173,7 @@ art["accessories"] = {"AccessoryPin": {"image": "../design/accessory-pin.png", "
     "front": view | {"box": [100, 300, 700, 650]},
     "textured side": view | {"box": [405, 300, 700, 650], "only": ["PinPlate"]},
 }}}
+art["views"]["back"]["middle"] += 0.5  # a center column may also be between two pixels
 (at / "build/art.json").write_text(json.dumps(art, ensure_ascii=False))
 `;
 
@@ -196,9 +197,11 @@ import face_art
 import hair
 import numpy as np
 import skeleton
+import vrm
 from mannequin import Bare
 from mesh import Mesh, smoothstep
 from paint import Canvas, sample
+from scipy.optimize import least_squares
 
 out, bare = {}, body.bare_body()
 out["range"] = float(abs(2 * bare.lo[0] + (bare.grid.shape[0] - 1) * Bare.STEP))
@@ -213,6 +216,47 @@ for gap in (1e-9, -1e-9):
     other = face.skin()[1]
     out["rounding"] = max(out["rounding"], *(float(np.abs(other[e] - moves[e]).max()) for e in moves))
 face.rows = rows
+
+
+def ahead_of_iris(v, tri, p):
+    """The smallest distance (m) from the points p of the iris forward to the surface in front of them. If a point has no surface in front of or behind it, the result is -1."""
+    corner = v[tri]
+    corner = corner[(corner[..., :2].min(1) <= p[:, :2].max(0)).all(1) & (corner[..., :2].max(1) >= p[:, :2].min(0)).all(1)]
+    a, b = corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]
+    d, area = p[:, None, :2] - corner[None, :, 0, :2], a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+    keep = area > 1e-12  # the triangles that face the front
+    a, b, d, area, z = a[keep], b[keep], d[:, keep], area[keep], corner[keep, 0, 2]
+    s, t = (d[..., 0] * b[:, 1] - d[..., 1] * b[:, 0]) / area, (a[:, 0] * d[..., 1] - a[:, 1] * d[..., 0]) / area
+    at = np.where((s >= -1e-9) & (t >= -1e-9) & (s + t <= 1 + 1e-9), z + s * a[:, 2] + t * b[:, 2], -np.inf).max(1)
+    return max(float((at - p[:, 2]).min()), -1.0)
+
+
+def eyelids(ball):
+    """With the sphere of the iris centered at ball: for every expression that closes an eye and each eye it closes, how far the eyelid stays in front of the iris (m). The smallest value over the gaze limits."""
+    face.BALL = ball
+    skin, moves = face.skin()
+    iris = face.eyeball()[2].v
+    closed = {e: ("left", "right") for e, how in face.FACES.items() if face.shut(how)} | {"blinkLeft": ("left",), "blinkRight": ("right",)}
+    (_, _, moves), = vrm.one_eyed({"Face": [("Face", skin, moves)]}, {e: {} for e in moves})[0]["Face"]
+    front, got = skin.f[(skin.v[skin.f, 2] > 0).all(1)], {}
+    for e, sides in closed.items():
+        for side in sides:
+            flip = np.array([1 if side == "left" else -1, 1, 1])
+            gaps = []
+            for yaw, pitch in np.radians([(a * face.GAZE[0], b * face.GAZE[1]) for a in (-1, 0, 1) for b in (-1, 0, 1)]):
+                turn = np.array([[np.cos(yaw), 0, np.sin(yaw)], [0, 1, 0], [-np.sin(yaw), 0, np.cos(yaw)]]) @ np.array([[1, 0, 0], [0, np.cos(pitch), -np.sin(pitch)], [0, np.sin(pitch), np.cos(pitch)]])
+                gaps.append(ahead_of_iris(skin.v + moves[e], front, ((iris - ball) @ turn.T + ball) * flip))
+            got[f"{e} / {side}"] = min(gaps)
+    return got
+
+
+# Move the sphere of the iris 1 mm forward: from the place of the template, and from the place where it lies on the iris of the reference
+rest = face.BALL
+iris = np.load(face.REFERENCE)["iris/v"].astype(float)
+iris = iris[np.hypot(*(iris[:, :2] - face.iris_center()).T) < face.IRIS_WIDE[0] * face.PX]
+fitted = least_squares(lambda c: np.linalg.norm(iris - c, axis=1) - face.BALL_R, rest).x
+out["eyelids"] = {name: eyelids(ball + [0, 0, 0.001]) for name, ball in (("template", rest), ("reference", fitted))}
+face.BALL = rest
 
 # How dark the shadow is, assuming that the bangs cover the whole face
 hair.hairline = lambda alpha: np.full(np.shape(alpha), face.CHIN)
@@ -264,6 +308,9 @@ const motions = {
 
 describe("a character started from the template", () => {
   let probed: Awaited<ReturnType<typeof run>>;
+  /** What the probe measured. Lines from uv about what it installed are mixed in. */
+  const measured = () =>
+    JSON.parse(probed.out.split("\n").find((l) => l.startsWith("{")) ?? "{}");
   beforeAll(async () => {
     for (const name of ["mise", "pnpm", "python3", "python"]) {
       const { code } = await tools.exec("sh", ["-c", `command -v ${name}`]);
@@ -306,9 +353,7 @@ describe("a character started from the template", () => {
   test("the shapes are decided so that rounding error of the CPU, left and right, eyelids and elbows cause no flaws", () => {
     const { code, out } = probed;
     expect(code, out).toBe(0);
-    // Lines from uv about what it installed are mixed in
-    const line = out.split("\n").find((line) => line.startsWith("{"));
-    const got = JSON.parse(line as string);
+    const got = measured();
     expect(got.range).toBeLessThan(1e-6);
     expect(got.rounding).toBeLessThan(1e-6);
     expect(got.eyelid).toBe(0);
@@ -317,6 +362,23 @@ describe("a character started from the template", () => {
       expect(got.sleeve[side], side).toBeLessThan(1e-6);
   });
 
+  test.each(["template", "reference"])(
+    "with the iris 1 mm in front of its place in the %s, the closed eyelids stay in front of it",
+    (place) => {
+      const gaps: Record<string, number> = measured().eyelids[place];
+      expect(Object.keys(gaps).sort()).toEqual([
+        "blink / left",
+        "blink / right",
+        "blinkLeft / left",
+        "blinkRight / right",
+        "happy / left",
+        "happy / right",
+      ]);
+      for (const [eye, gap] of Object.entries(gaps))
+        expect(gap, eye).toBeGreaterThan(0);
+    },
+  );
+
   test("the export splits the blink into left and right, and does not change the modeled expressions", () => {
     const { json, accessor } = readGlb(vrm);
     const { preset } = json.extensions.VRMC_vrm.expressions;
@@ -324,8 +386,7 @@ describe("a character started from the template", () => {
     const skin = json.meshes[json.nodes[node].mesh as number].primitives.find(
       (p) => json.materials[p.material].name === "Face",
     );
-    const line = probed.out.split("\n").find((line) => line.startsWith("{"));
-    const names: string[] = JSON.parse(line as string).moves;
+    const names: string[] = measured().moves;
     expect(Object.keys(preset)).toEqual([
       ...names,
       "blinkLeft",
@@ -381,6 +442,27 @@ for (const name of ${JSON.stringify(names)})
       expect(out).toMatch(/Tests\s+2 failed/);
     } finally {
       rmSync(join(project, lost), { recursive: true });
+    }
+  });
+
+  test("a VRM without springs of the name given as skirt fails, and shows that name and the names it has", {
+    timeout,
+  }, async () => {
+    const other = "characters/other";
+    try {
+      write(
+        `${other}/other.test.ts`,
+        `import { checkVrm } from "@ningyo/model/check-vrm.ts";
+checkVrm("other", ${JSON.stringify(vrm)}, ["back"], { skirt: "Hem" });
+`,
+      );
+      const args = ["test", "other.test.ts", "-t", "of the cloth"];
+      const { code, out } = await run(args);
+      expect(code, out).not.toBe(0);
+      expect(out).toContain('"Hem" and a number ("Hem0", "Hem1", …)');
+      expect(out).toContain('The names of the springs in the VRM: "back"');
+    } finally {
+      rmSync(join(project, other), { recursive: true });
     }
   });
 

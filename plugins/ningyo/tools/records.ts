@@ -25,6 +25,33 @@ export const STEPS = [
     .matchAll(/^ {4}"([^"]+)": \{/gm),
 ].map((m) => m[1]);
 
+type Entry = {
+  source_hash?: string;
+  reference_hash?: string;
+  vrm_hash?: string;
+  tools_version?: string;
+  design_values?: Record<string, number | null>;
+  visual_review?: { verdict: string };
+};
+type Book = Record<string, Entry>;
+
+/** The record of a model. Versions before 0.10.5 wrote Infinity and NaN, which are not JSON. They mean the same as null: the value could not be measured. */
+export const parseBook = (text: string): Book =>
+  JSON.parse(
+    text.replace(
+      /^( *"(?:[^"\\]|\\.)*": )(?:-?Infinity|NaN)(?=,?$)/gm,
+      "$1null",
+    ),
+  );
+
+/** The values that could not be measured, as "<step> / <name>". A step that has one did not pass. */
+export const unmeasured = (book: Book) =>
+  Object.entries(book).flatMap(([step, { design_values = {} }]) =>
+    Object.entries(design_values)
+      .filter(([, value]) => value === null)
+      .map(([name]) => `${step} / ${name}`),
+  );
+
 /** The models listed in characters/characters.json. */
 const listed: string[] = existsSync(at("characters/characters.json"))
   ? (read("characters/characters.json") as CharacterEntry[]).flatMap(
@@ -51,30 +78,30 @@ export function checkProgress() {
 
   describe.each(delivered)("production record of %s", { timeout }, (name) => {
     const book = `characters/${name}/progress.json`;
+    const record = () => parseBook(readFileSync(at(book), "utf8"));
     const hint = `ningyo model:pass ${name} final`;
 
     test("the checks of every step passed", () => {
       expect(existsSync(at(book)), hint).toBe(true);
-      expect(Object.keys(read(book))).toEqual(STEPS);
+      expect(Object.keys(record())).toEqual(STEPS);
+      expect(unmeasured(record()), "could not be measured").toEqual([]);
     });
 
     test("every step was checked with the same references", () => {
-      const { reference, ...rest } = read(book);
+      const { reference, ...rest } = record();
       for (const [step, entry] of Object.entries(rest))
-        expect((entry as { source_hash: string }).source_hash, step).toBe(
-          reference.reference_hash,
-        );
+        expect(entry.source_hash, step).toBe(reference.reference_hash);
     });
 
     test("the VRM to deliver is the one that passed the final checks", () => {
       const kept = mark(modelOf(name));
       expect(kept, `${name}.vrm is missing`).toBeDefined();
-      expect(read(book).final?.vrm_hash, hint).toBe(kept);
+      expect(record().final?.vrm_hash, hint).toBe(kept);
     });
 
     test("the tools version used for the final check is recorded", () => {
       expect(
-        String(read(book).final?.tools_version),
+        String(record().final?.tools_version),
         `ningyo model:recheck ${name}`,
       ).toMatch(/^\d+\.\d+\.\d+$/);
     });
@@ -83,7 +110,7 @@ export function checkProgress() {
       expect(
         ["approve", "waive"],
         `ningyo model:judge ${name} <verdict> <note>`,
-      ).toContain(read(book).final?.visual_review?.verdict);
+      ).toContain(record().final?.visual_review?.verdict);
     });
   });
 }

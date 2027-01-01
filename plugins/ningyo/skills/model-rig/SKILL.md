@@ -22,7 +22,7 @@ The source of truth for the methods is [Weights](../../docs/sculpting.md#weights
 
 ## 3. Create
 
-1. Create `characters/$ARGUMENTS/$ARGUMENTS.test.ts`, and pass to `checkVrm` the names of the swinging parts and the checks that fit how the body is made. What you can pass is listed in [Which check covers what](../../docs/pipeline.md#which-check-covers-what). **Do not leave out `apart` and `palm` for a body with hands, `shut` for eyes that close, or `skirt` for clothes with a hem.**
+1. Create `characters/$ARGUMENTS/$ARGUMENTS.test.ts`, and pass to `checkVrm` the names of the swinging parts and the checks that fit how the body is made. What you can pass is listed in [Which check covers what](../../docs/pipeline.md#which-check-covers-what). **Do not leave out `apart` and `palm` for a body with hands, `shut` for eyes that close, or `skirt` for clothes with a hem.** The springs of the hem need the name you pass as `skirt` and a number, in the order around the hem.
 2. Set the weights before you split the surfaces for the textures.
 3. Add the bone chains, colliders and weights of the swinging parts.
 

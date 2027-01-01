@@ -75,6 +75,7 @@ Commands take these step ids: `reference`, `skin`, `hand`, `clothes`, `head`, `e
 - If the images for checking the references (`fit*.png`) are not on your machine, make them with `ningyo model:reference <name>`. The same input makes the same references.
 - Do not start the work until `model:ready` passes. Do not go to the next step until `model:pass` passes and you have seen that the listed images have no flaws.
 - The record of a passed step is kept in `characters/<name>/progress.json`, and `ningyo model:status <name>` shows it. If you change the design sheets, the measurements or the references, the records of the later steps go back to "needs re-check". If you change the motion set or a motion in use, `motion` and `final` go back to "needs re-check". Do not write this file by hand.
+- When `model:pass` fails, it deletes the record of the step. Only if a value could not be measured does the record stay, with `null` as that value. Such a step is not passed: it shows as "needs re-check" with the names of the values, and you cannot go to the next step. Fix the cause and run `model:pass` again.
 - **`final` is not finished when only the numbers pass.** Look at the images from many directions and record the verdict with `ningyo model:judge <name> <approve|revise> "<note>"`. Only then does it become "passed". `waive` ships the model with a flaw left in. Only the person who ordered the model decides that.
 - The records of all steps except `final` stay "passed" even if you change the VRM later, because the VRM changes with every step. Before you ship, run `model:pass` again for every step from `skin` to `motion` in order with the last VRM, not only for `final`. If a fix broke an earlier step, you find it here. Once `final` is "passed", `ningyo model:status <name>` lists the steps that were last checked with an older VRM. Ship only when it lists none.
 - The VRM you ship must be the exact file that went through `final` and the visual review. To confirm this, check that `ningyo model:status <name>` shows `final` as "passed".
@@ -216,7 +217,7 @@ The shared references are the starting point for every character. The ones fitte
 The coordinates are the same in all files: **the unit is m, the character's left is +x, up is +y, the front is +z, and the feet are at 0**.
 
 1. **Decide the scale.** On the turnaround, read the row of the feet (`ground`) and the row of the top of the head. The body height divided by the difference is the length of 1 pixel (`metres_per_pixel`).
-2. **Decide the center columns.** Write the center column of each of the 4 figures in `middle` of `views`. For the front and back, use the middle of the neck and crotch. For the sides, use a vertical line that passes slightly in front of the ankle. If the line passes through the same place in the left and right views, their front-to-back values agree.
+2. **Decide the center columns.** Write the center column of each of the 4 figures in `middle` of `views`, counted in pixels from the left edge of the image. It may be a whole number or a fraction such as 766.5, when the center is between two pixels. For the front and back, use the middle of the neck and crotch. For the sides, use a vertical line that passes slightly in front of the ankle. If the line passes through the same place in the left and right views, their front-to-back values agree.
 3. **Measure at each height.** The table from these commands is the basis for the bone positions and for the cross-section tables used in modeling.
 
    ```sh
@@ -236,8 +237,8 @@ The coordinates are the same in all files: **the unit is m, the character's left
    | `eye` | The positions `[x, height]` of the character's left eye, in this order: inner corner, outer corner, top, bottom |
    | `nose`, `mouth`, `chin` | The heights of the nose tip, the line where the lips meet, and the chin tip |
    | `tip` | The front-to-back position of the nose tip, read from the side view |
-   | `low` | The height of the lower end of the range where the profile line is fitted. 7mm above the chin tip |
-   | `ear` | The height where the cheek outline starts to be hidden by the ear or hair in the front view. The head width is fitted to the outline up to here |
+   | `low` | The height of the lower end of the range where the profile line is fitted. 7mm above the chin tip. The head width is fitted from 20mm above here |
+   | `ear` | The height where the cheek outline starts to be hidden by the ear or hair in the front view. The head width is fitted to the outline up to 12mm above here. It must be more than 24mm above `low`. A line of hair that ends inside the cheek does not matter, because the skin beyond it is included. Where hair comes from outside the face and crosses the outline, only the skin inside the hair is read, so put `ear` more than 12mm below the lowest place where it crosses. If `ear` then comes too close to `low`, lower `low` too, but keep it where the side views show the chin and not the neck |
    | `brow` | The height of the upper end of the range where the profile line is fitted. **It is not the height of the eyebrows.** Choose the highest place above the upper edge of the eye where the side view shows the skin of the forehead not hidden by the bangs |
 
    Write the frames that the checks look at on the face design sheet in `face`, as left, top, right, bottom in pixels.
@@ -298,11 +299,13 @@ A penalty keeps the body shape values from going too far from human variation. W
 This brings the head of Vita close to the face design sheet. It repeats the following 6 times.
 
 1. Match the size by the distance between the eyes and the chin (first time only).
-2. Match the width at each height to the cheek outline of the front view.
+2. Match the width at each height to the cheek outline of the front view. The outline is followed upward from `low`, each side by itself. Where a line of hair cuts the cheek, the skin beyond the line is included if it ends where the outline below leads. Hands and ears beside the outline are not included. Heights where the middle of the face is not skin are left out.
 3. Move the 4 eye corners, the nose tip, the mouth and the chin tip to their positions on the design sheet. The places between are filled in smoothly.
 4. Match the depth to the profile line of the side view. Gradual differences are spread over the whole face, and fine differences such as the nose only over the middle.
 
 The depth of the eyes, the roundness of the cheeks and the curve of the eyelids stay as in the reference.
+
+If there are too few heights to fit, it stops before it writes the reference, and shows the 2 landmarks to change (`low` and `ear`, or `low` and `brow`), their values and the reason.
 
 **Only the part in front of the ears is used as the reference.** The back of the head and the nape are not fitted to the design sheets, and they are not used in modeling or in the checks. For a character whose hair is tied up so that the nape is visible, make them to match the side and back views (the reference may stick out at the back in the check images).
 
@@ -326,6 +329,7 @@ The hands on the turnaround are drawn open, so they tend to be large. If you cop
 | Body: size of the shape components (multiple of human variation) | 3 times or less |
 | Head: error of the 4 eye corners | 0.1mm or less |
 | Head: mean error of the outline and of the profile | 1mm or less |
+| Head: how far the chin tip is ahead of the profile 12 to 20mm above it | 5mm or less |
 
 Besides the numbers, look at the 4 images in `.tmp/<name>-check/`.
 
@@ -340,6 +344,7 @@ Besides the numbers, look at the 4 images in `.tmp/<name>-check/`.
 
 - If only the body bones are far off, suspect the positions in `skeleton.py`. If only the outline is off, use `measure.py` to see whether clothes or hair are mixed into the ranges read from the design sheets.
 - If the shape of the face is crushed, suspect the range of heights read from the design sheets. In a past case, the skin of the neck and the lines of the nose and mouth were taken for the outline.
+- If the chin tip is too far ahead, look at the side views from `low` up. Something other than the face, such as a collar or a hand, may be mixed into the profile line.
 - Condition to continue: `ningyo model:pass <name> reference` passes, and the 4 images have no flaws. After it passes, save `reference/*.npz` by the project's rules. If you change the design sheets, `art.json` or `skeleton.py`, start again from making the references.
 
 ## 3. Modeling
@@ -387,6 +392,7 @@ The limits are the same for all characters. `tools/sculpt/limits.json` is the so
   "limits": { "reference": [{ "for": ["head /", "outline error"], "max": 18, "why": "there is an ornament joined to the hair beside the cheek" }] }
   ```
 
+- A value that could not be measured (infinity or NaN) always fails, even if an exception leaves out the limit on that side. It is shown as `could not be measured`. A body part that has no surface to compare within its `height` also fails, and its name, the reason and the heights are shown.
 - The current values were set from the result of the first model plus some margin. When new characters are finished and stay below a limit, make that limit stricter.
 
 ### Comparison with the design sheets (`tools/sculpt/quality.py`)
@@ -395,9 +401,13 @@ The limits are the same for all characters. `tools/sculpt/limits.json` is the so
 
 From left to right: design sheet, model, difference (`art.png`). Red is only in the design sheet, and blue is only in the model.
 
+- See-through parts are laid over what is behind them, as on the screen. A part with an opacity of 0, such as a blush that only an expression shows, does not change the colors.
+- White clothes and hair can have the same color as the background, so what is enclosed by the outline counts as the body. A gap that is open to the background in the opposite view does not count as the body (when it is larger than 400 pixels). Write a gap that is closed in both views in `open` of the settings.
+- The mouth line is looked for by how much darker it is than the skin, so its position and width are also measured when it is only 1 or 2 pixels wide.
+
 | What is measured | Limit | Where to look when it is outside |
 |---|---|---|
-| Outline overlap | 0.9 or more | The cross-section table of the body part that is colored in the difference image |
+| Outline overlap | 0.9 or more | The cross-section table of the body part that is colored in the difference image. If a gap where the background shows is red, see `open` in [Settings](#settings-in-artjson) |
 | Outline error, mean and worst 5% | 6mm, 20mm or less | Same as above. The worst 5% shows differences in the shape of hems and hair tips |
 | Color difference (median ΔE) | 8 or less | The material color and the base color of the texture |
 | Profile skin overlap | 0.7 or more | The hair that covers the side of the face |
@@ -435,6 +445,7 @@ The worst view and the coordinates of the place are printed next to the value. T
 | Skin and clothes: dents | 1mm or less | Dents at the seams |
 | Body outline: reference overhang | 12mm or less in every view | Places thinner than the body when seen diagonally or from above and below |
 | Head: distance from the reference, mean and 95% | 2mm, 6mm or less | Wrong depth of the cheeks, forehead and temples |
+| Head: how far the chin tip is ahead of the profile 12 to 20mm above it | 5mm or less | Whether the chin sticks out. It is measured on the model alone, below `low` of `body.face` too |
 | Head: depth of the 4 eye corners | 3mm or less | Whether the outer eye corners are too deep |
 | Head: outline error, depth error | 15mm, 8mm or less in every view | Whether the shape of the face changes when seen diagonally, from below or from above |
 | Head and expressions: dents | 0.35mm or less | Whether the cheeks dent, for example when the mouth opens |
@@ -444,7 +455,9 @@ The worst view and the coordinates of the place are printed next to the value. T
 
 A dent is measured at a point of the surface as how far the surroundings within 12mm rise above it on average. The value of the reference at the same place is subtracted.
 
-- The head outline is compared without the chin tip and the area behind the ears. The excluded places are not filled in as holes, so a neck or ears on the reference do not change the outline.
+Regular pleats are not dents. Where a body part has valleys beside each other with ridges between them, and at least one is over 1mm by the measure above, a point is compared only with the surface before and behind it along the pleat. So a dent in a valley or on a ridge still counts, and so does a valley that is deeper than the ones beside it, or a groove across the pleats. A single groove, such as a bad seam, is not a pleat. So do not raise the limit of a part only because it has pleats.
+
+- The head outline is compared without the chin tip and the area behind the ears. The chin tip has its own value in the table above. The excluded places are not filled in as holes, so a neck or ears on the reference do not change the outline.
 - On the head, the checks look only at the area from slightly above the eyebrows down, and in front of the ears. Check from the forehead up and the back of the head by looking at the images.
 - Condition to continue: all the limits are satisfied, and the comparison images have no flaws that the numbers do not show.
 
@@ -509,7 +522,7 @@ For a black dot or line, add `pick=<x>,<y>` to the capture. It shows which surfa
 | Item | Meaning |
 |---|---|
 | `image`, `metres_per_pixel`, `ground` | The turnaround, the length of 1 pixel, the row of the feet |
-| `views` | For each view: the center column (`middle`), the direction that is the right of the image (`across`), the direction toward the viewer (`toward`), and the heights where the profile is compared (`face`) |
+| `views` | For each view: the center column (`middle`, a whole number or a fraction; see [2-1](#2-1-measuring)), the direction that is the right of the image (`across`), the direction toward the viewer (`toward`), and the heights where the profile is compared (`face`). `open` is needed only for a gap between body parts, such as an arm on the hip, that is closed all around in both opposite views: one point inside each gap, as `[column, row]` in pixels of the image |
 | `hands` | Nothing farther from the center than this is compared, because the direction of the hands differs from the design sheets |
 | `skip` | Parts to leave out of the comparison (accessories) |
 | `face` | The scale, center and chin tip of the face design sheet, and the ranges to compare (`box`, `eyes`, `mouth`; see [2-1](#2-1-measuring)). `iris` is the iris color. `eye_shift` is the amount that puts back a correction made to a left-right eye offset in the design sheet |
@@ -539,7 +552,7 @@ Depending on the build of the body, you can add the following.
 | What to pass | What it checks |
 |---|---|
 | `accessories` | Each accessory is a separate part that can be put on and taken off |
-| `skirt` | At the height of the hem, the legs do not go outside the ring of skirt bones |
+| `skirt` | At the height of the hem, the legs do not go outside the ring of skirt bones. Pass the name of the springs without their numbers: with `"Hem"`, the ring is `Hem0`, `Hem1` and so on. It needs at least 3 springs, in the order around the hem. A spring with another name, such as `HemFront`, is not part of the ring |
 | `apart` | Neighboring fingers are not joined |
 | `palm` | The palm has no folds or holes |
 | `shut` | The eyes close completely in the expressions you pass. With `blink`, also that `blinkLeft` and `blinkRight` each close one eye and leave the other as it is |

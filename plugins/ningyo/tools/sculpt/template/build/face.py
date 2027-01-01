@@ -24,6 +24,8 @@ BROW_WIDE = np.array([0.14, 1.7, 2.1, 2.1, 1.9, 1.7, 1.4, 1.0, 0.7, 0.35, 0.14])
 BROW_EDGE = 0.15  # thickness of the edging of the eyebrow (ratio to the thickness of the eyebrow)
 BALL_R = 0.080  # radius of the sphere that the iris slides on (m). Its center is the eye bone (BALL in skeleton.py)
 WHITE = 0.0006  # depth from the iris to the sclera
+LID_ROOM = 0.0006  # how far in front of the sphere of the iris the eyelid stays in the expressions that move it (m)
+LID_BLEND = 0.0013  # how close to that limit the eyelid starts to give way, so that no crease shows there (m)
 LID_REACH = 0.024  # how far from the edge of the eye the skin moves with the eyelids (m)
 AHEAD = 1e-6  # margin for counting a point as in front of the widest part of the head (m). Without it, points placed exactly on the border switch sides because rounding errors differ between CPUs
 GAZE = 6.75, 4.5  # how far the eye bone turns at the gaze limits (degrees, left-right and up-down)
@@ -213,9 +215,14 @@ def opens(how):
     return how.get("mouth", REST)[4] == 2
 
 
-def push(p, q, how):
-    """How far the moved points q come forward or go back."""
-    z = np.zeros(len(p))
+def ball(x, y):
+    """The depth of the sphere that the iris slides on."""
+    return BALL[2] + np.sqrt(BALL_R**2 - (x - BALL[0]) ** 2 - (y - BALL[1]) ** 2)
+
+
+def swell(q, how):
+    """How far the expression itself brings the moved points q forward or back."""
+    z = np.zeros(len(q))
     if "pucker" in how:
         z += how["pucker"] * np.exp(-((q[:, 0] / 0.012) ** 2) - ((q[:, 1] - LIP) / 0.010) ** 2)
     if "cheek" in how:
@@ -225,6 +232,19 @@ def push(p, q, how):
         c = iris_center()
         z += 0.0012 * np.exp(-(((np.abs(q[:, 0]) - c[0]) / 0.014) ** 2) - ((q[:, 1] - c[1] + 0.004) / 0.012) ** 2)
     return z
+
+
+def push(q, how):
+    """How far the moved points q come forward or go back. Where the iris can come behind an eyelid, the eyelid stays in front of its sphere, also when the sphere is moved forward."""
+    z = swell(q, how)
+    if "lid" not in how:
+        return z
+    c = iris_center()
+    d = np.stack([np.abs(q[:, 0]), q[:, 1]], 1) - c
+    far = np.hypot(*(d / (np.array(IRIS_WIDE) * PX + BALL_R * np.sin(np.radians(GAZE)))).T)  # 1 is the farthest place the iris reaches at the gaze limits
+    at = c + d / np.maximum(far, 1)[:, None]  # outside that range, continue the value of its edge and let it fade out
+    short = ball(*at.T) + LID_ROOM - front(*at.T) - swell(at, how)
+    return z + (np.maximum(short, 0) + np.maximum(LID_BLEND - np.abs(short), 0) ** 2 / (4 * LID_BLEND)) * smoothstep(1.9, 1.0, far)
 
 
 def depth(q, how):
@@ -392,7 +412,7 @@ def skin_move(m, how, side, lids):
     hold = lambda x: np.where(np.abs(x) < 0.016, x, np.sign(x) * (0.016 + 0.009 * np.tanh((np.abs(x) - 0.016) / 0.009)))
     below = smoothstep(LIP + 0.0215, LIP + 0.0095, p[:, 1])
     keep = lambda r: np.stack([r[:, 0] * (1 - below) + hold(r[:, 0]) * below, r[:, 1]], 1)
-    d[:, 2] = depth(keep(q), how) - depth(keep(p), {}) + push(p, q, how)
+    d[:, 2] = depth(keep(q), how) - depth(keep(p), {}) + push(q, how)
     # The edge of the outline and the underside of the jaw only drop together with the jaw bone. The movement of the front changes into this toward the edge
     bone = np.zeros_like(m.v)
     bone[:, 1] = -how.get("jaw", 0) * hinge(p[:, 1], m.v[:, 2])
@@ -423,7 +443,7 @@ def lash():
         low = -0.40 if shut(how) else -0.15
         p = (c + up * wide[:, None] * np.linspace(low, low + 1.15, 4)[:, None, None]).reshape(-1, 2)
         # A closed eyelid swells forward, so add that amount too, to keep the band in front of the skin
-        return np.column_stack([p, beyond(p, how, 0.0640) + push(p, p, how) + 0.0010])
+        return np.column_stack([p, beyond(p, how, 0.0640) + push(p, how) + 0.0010])
 
     v = ribbon({})
     m = lattice(v.reshape(4, n, 3), attrs={"uv": np.stack(np.meshgrid(np.linspace(0, 1, n), np.linspace(1, 0, 4)), -1)})
@@ -492,7 +512,7 @@ def mouth_line():
         # In a closed mouth, the upper and lower lines overlap, so sinking the inner edge does not change the thickness that shows
         # Bring the ends at the mouth corners down to just above the skin. If they stay lifted, the inside of the mouth shows outside the line from the diagonal
         lift = np.where(lift > 0, lift + (np.minimum(lift, 0.00035) - lift) * smoothstep(0.88, 0.99, a), lift).ravel()
-        return np.concatenate([q, (depth(q, how) + push(q, q, how) + lift)[:, None]], 1)
+        return np.concatenate([q, (depth(q, how) + push(q, how) + lift)[:, None]], 1)
 
     out, moves = [], {e: [] for e in FACES}
     for edge in (0, 1):
@@ -522,11 +542,11 @@ def mouth_inside(skin, moves):
         rings = [lip]
         for wide, deep in RINGS:
             q = lip[:, :2] + way * wide
-            rings.append(np.concatenate([q, (depth(q, how) + push(q, q, how) - deep)[:, None]], 1))
+            rings.append(np.concatenate([q, (depth(q, how) + push(q, how) - deep)[:, None]], 1))
         middle = lip[:, :2].mean(0)
         for k in (0.6, 0):
             q = middle + (rings[len(RINGS)][:, :2] - middle) * k
-            rings.append(np.concatenate([q, (depth(q, how) + push(q, q, how) - BACK)[:, None]], 1))
+            rings.append(np.concatenate([q, (depth(q, how) + push(q, how) - BACK)[:, None]], 1))
         return np.stack(rings)
 
     base = bag(skin.v[at], {})
@@ -559,7 +579,7 @@ def mouth_inside(skin, moves):
     def teeth(half, low, how):
         """half: half the width of the mouth. low: the height of the tips of the teeth at each position (-1 to 1)."""
         q = np.stack([t * (half + 0.0022), low + k * 0.0085], -1).reshape(-1, 2)
-        return np.concatenate([q, (depth(q, how) + push(q, q, how) - 0.0013 - 0.0030 * smoothstep(0.85, 1, np.abs(t.ravel())))[:, None]], 1)
+        return np.concatenate([q, (depth(q, how) + push(q, how) - 0.0013 - 0.0030 * smoothstep(0.85, 1, np.abs(t.ravel())))[:, None]], 1)
 
     base = teeth(0.0113, np.full(t.shape, bite), {})
     m = lattice(base.reshape(*t.shape, 3), attrs={"uv": np.full((*t.shape, 2), 0.5)})
@@ -578,7 +598,7 @@ def mouth_inside(skin, moves):
             up = smile(t.ravel(), how["mouth"])[0][:, 1] - smile(t.ravel(), REST)[0][:, 1]
             q = base[:, :2] + np.stack([np.zeros(t.size), np.maximum(up, up[t.size // t.shape[0] // 2])], 1)
             # Compute the depth again too. If only the height changes, the teeth come out through the roundness of the lip
-            z = depth(q, how) + push(q, q, how) - depth(base[:, :2], {}) - 0.0004
+            z = depth(q, how) + push(q, how) - depth(base[:, :2], {}) - 0.0004
             slide[e] = np.concatenate([q - base[:, :2], z[:, None]], 1)
     parts["Teeth"] = m, slide
     return parts
@@ -594,7 +614,6 @@ def eyeball():
     """
     c = iris_center()
     x0, y1, x1, y0 = EYE_VIEW
-    ball = lambda x, y: BALL[2] + np.sqrt(BALL_R**2 - (x - BALL[0]) ** 2 - (y - BALL[1]) ** 2)
 
     def bowl(how):
         """The sclera. Inside the eye opening it lies on the sphere, goes slightly around behind the eyelid, and then rises to the edge of the opening. If it stayed at the back, the inside of the head would show between it and the edge from the side or the diagonal."""
@@ -611,7 +630,7 @@ def eyeball():
         depths = [ball(*q.T) - WHITE for q in rings]
         # Put the end on the points of the eye edge in the skin. It moves by the same amount in the expressions, so no combination of them causes a gap or poke-through
         rings.append(rim)
-        depths.append(front(*rim.T) + push(rim, rim, how) - 0.00005)
+        depths.append(front(*rim.T) + push(rim, how) - 0.00005)
         return np.concatenate([np.stack(rings), np.stack(depths)[..., None]], -1)
 
     p = bowl({})

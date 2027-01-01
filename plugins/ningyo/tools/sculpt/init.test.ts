@@ -136,6 +136,29 @@ export const CLIPS: Clip[] = [standing("shared")("Own Nod", 1, [])];`,
       expect(got.code, got.out).toBe(0);
     });
 
+    test("a step with a value that could not be measured does not count as passed", {
+      timeout,
+    }, async () => {
+      const at = join(project, "characters/mina/progress.json");
+      const kept = readFileSync(at, "utf8");
+      const book = JSON.parse(kept);
+      const value = "face / iris / center offset (mm)";
+      book.eyes.design_values = { "face / iris / overlap": 1, [value]: null };
+      const text = JSON.stringify(book, null, 2);
+      try {
+        // Versions before 0.10.5 wrote the bare word Infinity
+        for (const measured of ["null", "Infinity"]) {
+          writeFileSync(at, text.replace(": null", `: ${measured}`));
+          const { code, out } = await records();
+          expect(code, out).not.toBe(0);
+          expect(out).toContain(`eyes / ${value}`);
+          expect(out).toMatch(/1 failed/);
+        }
+      } finally {
+        writeFileSync(at, kept);
+      }
+    });
+
     test("accepts motions that differ only by rounding error, and does not change the kept files when writing again", {
       timeout,
     }, async () => {

@@ -84,8 +84,11 @@ class Glb:
 
 
 @numba.njit(cache=True)
-def fill(xy, depth, f, uv, tex, color, frame, z, cutout):
-    """Paint with an orthographic projection. Only the nearest faces remain."""
+def fill(xy, depth, f, uv, tex, color, frame, z, cutout, cover=None, opacity=1.0):
+    """Paint with an orthographic projection. Only the nearest faces remain.
+
+    With cover, the faces are see-through: they are laid over the image in the order they are given, where nothing painted before is in front, and cover collects how much they hide of what is behind (0 to 1).
+    """
     h, w = z.shape
     th, tw = tex.shape[:2]
     for t in range(len(f)):
@@ -109,9 +112,15 @@ def fill(xy, depth, f, uv, tex, color, frame, z, cutout):
                 v = min(th - 1, max(0, int((k0 * uv[a, 1] + k1 * uv[b, 1] + k2 * uv[c, 1]) * th)))
                 if cutout and tex[v, u, 3] < 128:
                     continue
-                z[y, x] = d
-                for i in range(3):
-                    frame[y, x, i] = tex[v, u, i] * color[i]
+                if cover is None:
+                    z[y, x] = d
+                    for i in range(3):
+                        frame[y, x, i] = tex[v, u, i] * color[i]
+                else:
+                    hides = tex[v, u, 3] / 255 * opacity
+                    cover[y, x] += (1 - cover[y, x]) * hides
+                    for i in range(3):
+                        frame[y, x, i] += (tex[v, u, i] * color[i] - frame[y, x, i]) * hides
 
 
 def linear_to_srgb(c):
@@ -119,12 +128,16 @@ def linear_to_srgb(c):
     return np.where(c <= 0.0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - 0.055)
 
 
-def paint(glb, across, up, toward, box, scale, skip=(), expression=None):
-    """box: (horizontal start, vertical top, horizontal end, vertical bottom) (m). Returns the painted image and a mask of the painted places."""
+FAINT = 0.1  # see-through parts that hide less than this ratio of what is behind them are too faint to be part of the shape
+
+
+def paint(glb, across, up, toward, box, scale, skip=(), expression=None, back=(0, 0, 0)):
+    """box: (horizontal start, vertical top, horizontal end, vertical bottom) (m). back: the color seen behind see-through parts that have nothing else behind them. Returns the painted image and a mask of the painted places."""
     w, h = round((box[2] - box[0]) * scale), round((box[1] - box[3]) * scale)
-    frame, z = np.zeros((h, w, 3), np.float32), np.full((h, w), -np.inf)
+    frame, z, cover = np.full((h, w, 3), back, np.float32), np.full((h, w), -np.inf), np.zeros((h, w))
+    clear = []
     for node, name, v, f, uv, _, moves, m in glb.parts():
-        if node in skip or m.get("alphaMode") == "BLEND":
+        if node in skip:
             continue
         v = v.astype(float)
         if expression and expression in moves:
@@ -135,8 +148,21 @@ def paint(glb, across, up, toward, box, scale, skip=(), expression=None):
             p = xy[f]
             area = (p[:, 1, 0] - p[:, 0, 0]) * (p[:, 2, 1] - p[:, 0, 1]) - (p[:, 2, 0] - p[:, 0, 0]) * (p[:, 1, 1] - p[:, 0, 1])
             f = f[area < 0]
-        fill(xy, v @ toward, f, uv.astype(float), tex, color, frame, z, m.get("alphaMode") == "MASK")
-    return frame.clip(0, 255).astype(np.uint8), np.isfinite(z)
+        far = v @ toward
+        if m.get("alphaMode") == "BLEND" and len(f):
+            near = far[f].mean(1)
+            f = f[np.argsort(near, kind="stable")]
+            order = m.get("extensions", {}).get("VRMC_materials_mtoon", {}).get("renderQueueOffsetNumber", 0)
+            opacity = m["pbrMetallicRoughness"].get("baseColorFactor", (1, 1, 1, 1))[3]
+            clear.append(((order, near.mean()), (xy, far, f, uv.astype(float), tex, color), float(opacity)))
+        else:
+            fill(xy, far, f, uv.astype(float), tex, color, frame, z, m.get("alphaMode") == "MASK")
+    # Like on the screen, the see-through parts come after all others, from the back to the front
+    for _, part, opacity in sorted(clear, key=lambda c: c[0]):
+        fill(*part, frame, z, False, cover, opacity)
+    made = np.isfinite(z) | (cover > FAINT)
+    frame[~made] = 0
+    return frame.clip(0, 255).astype(np.uint8), made
 
 
 def contour(mask):
@@ -178,15 +204,17 @@ def written(rule):
 def judge(values, rules):
     """Print the values next to their limits and return True if even one is outside. A value is a number or (number, place).
 
+    A value that is not finite could not be measured. It never passes, even without a limit on that side.
     Exceptions are looked at first. After that, the limit that matches the name in most detail is used.
     """
     bad = False
     for name, value in values.items():
         value, where = value if isinstance(value, tuple) else (value, "")
         rule = max((r for r in rules if all(p in name for p in r["for"])), key=lambda r: ("why" in r, len(r["for"])), default={})
-        ok = rule.get("min", -np.inf) <= value <= rule.get("max", np.inf)
+        measured = np.isfinite(value)
+        ok = measured and rule.get("min", -np.inf) <= value <= rule.get("max", np.inf)
         bad |= not ok
-        print(f"{'  ' if ok else '✗ '}{name}: {value:.4g}" + (f" (limit {written(rule)})" if rule else "") + (f" {where}" if where else ""))
+        print(f"{'  ' if ok else '✗ '}{name}: " + (f"{value:.4g}" if measured else f"could not be measured ({value})") + (f" (limit {written(rule)})" if rule else "") + (f" {where}" if where else ""))
     return bad
 
 
@@ -217,6 +245,39 @@ def alone(mask, middle):
     return mask & ~np.isin(label, list(near - {0}))
 
 
+SPECK = 400  # pixels of the turnaround. Smaller pieces and holes are dust or gaps between hair tips
+SAME = 0.8  # the ratio of a closed place that must be open in the opposite view. In the drawings of 4 characters, a real gap has 0.92 and white hair, clothes and shoes have less than 0.5
+
+
+def through(plain, views):
+    """The places inside the outlines of the drawn figures where the background shows, such as between an arm and the body. plain: where the turnaround has a color close to the background.
+
+    White clothes and hair can have exactly the color of the background, so the color cannot tell them apart. But the outline from the opposite direction is the same outline, mirrored. So a place where the figure in the opposite view leaves the background open is not the body in this view either.
+    A place that is closed in both views is told by a point inside it, in open of the settings.
+    """
+    _, label, stats, centers = cv2.connectedComponentsWithStats(plain.astype(np.uint8), connectivity=4)  # 0 is what is not plain
+    outside = {*label[0], *label[-1], *label[:, 0], *label[:, -1]} - {0}
+    told = set()
+    for x, y in (p for v in views.values() for p in v.get("open", [])):
+        assert 0 <= y < plain.shape[0] and 0 <= x < plain.shape[1] and plain[y, x], f"the point {[x, y]} in open of the settings does not have the color of the background"
+        told.add(label[y, x])
+    found, empty = np.isin(label, list(told)), np.isin(label, list(outside | told))
+    middles = np.array([v["middle"] for v in views.values()])
+    pairs = [next((o["middle"] for o in views.values() if np.allclose(o["across"], np.negative(v["across"]))), None) for v in views.values()]
+    for i in {*np.flatnonzero(stats[:, 4] > SPECK)} - outside - told - {0}:
+        x, y, w, h, size = stats[i]
+        view = np.abs(middles - centers[i][0]).argmin()
+        if pairs[view] is None:
+            continue
+        place = label[y : y + h, x : x + w] == i
+        rows, columns = np.nonzero(place)
+        mirrored = np.round(middles[view] + pairs[view] - (columns + x)).astype(int)
+        inside = (mirrored >= 0) & (mirrored < plain.shape[1])
+        if empty[rows[inside] + y, mirrored[inside]].sum() > SAME * size:
+            found[y : y + h, x : x + w] |= place
+    return found
+
+
 def views(glb, art, folder, sheets, made, under):
     """Comparison with the turnaround. With under, compares only what is below the chin."""
     sheet = cv2.imread(str(folder / art["image"]))
@@ -226,6 +287,7 @@ def views(glb, art, folder, sheets, made, under):
     back = np.median(sheet[5:40, 5:200].reshape(-1, 3), 0)
     tall = (ground - np.flatnonzero((np.abs(sheet.astype(int) - back).sum(2) > 40).sum(1) > 20)[0]) * k  # height including the hair
     iris = like(art["face"]["iris"])
+    seen = through(np.abs(sheet.astype(int) - back).sum(2) <= 40, art["views"])
     for name, v in art["views"].items():
         across, toward = np.array(v["across"], float), np.array(v["toward"], float)
         half, top = tall * (0.40 if across[0] else 0.18), tall + 0.05
@@ -233,12 +295,12 @@ def views(glb, art, folder, sheets, made, under):
         y0 = round(ground - top / k)
         design = sheet[y0 : ground + 8, x0:x1]
         want = (np.abs(design.astype(int) - back).sum(2) > 40).astype(np.uint8)
-        # White clothes are close to the background color, so fill the enclosed places
+        # White clothes are close to the background color, so fill the enclosed places, except those where the background shows
         shapes, _ = cv2.findContours(want, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-        want = cv2.drawContours(np.zeros_like(want), [c for c in shapes if cv2.contourArea(c) > 400], -1, 1, -1).astype(bool)
-        want = alone(want, v["middle"] - x0)
+        want = cv2.drawContours(np.zeros_like(want), [c for c in shapes if cv2.contourArea(c) > SPECK], -1, 1, -1).astype(bool) & ~seen[y0 : ground + 8, x0:x1]
+        want = alone(want, round(v["middle"]) - x0)
         box = ((x0 - v["middle"]) * k, (ground - y0) * k, (x1 - v["middle"]) * k, -8 * k)
-        frame, got = paint(glb, across, np.array([0, 1.0, 0]), toward, box, 1 / k, art["skip"])
+        frame, got = paint(glb, across, np.array([0, 1.0, 0]), toward, box, 1 / k, art["skip"], back=back)
         h, w = min(want.shape[0], got.shape[0]), min(want.shape[1], got.shape[1])
         design, want, frame, got = design[:h, :w], want[:h, :w], frame[:h, :w], got[:h, :w]
         px = (np.arange(w) + x0 - v["middle"]) * k
@@ -272,6 +334,22 @@ def views(glb, art, folder, sheets, made, under):
     return out
 
 
+def lines(design, frame):
+    """Where the mouth line is, in the design sheet and in the model.
+
+    A line 1 or 2 pixels wide is mixed with the skin beside it, so how dark it gets depends on its width. So the limit is 0.4 of the way from the skin to the darkest place of the design sheet, and the same limit is used for the model. At half of the way, a line of 1 pixel that lies evenly on 2 rows is lost. If nothing in the design sheet is clearly darker than the skin, there is no line.
+    Dots are left out by their length, because leaving out what is thin would leave out the line too.
+    """
+    p, q = (m.astype(int).sum(2) for m in (design, frame))
+    skin = np.median(p)
+    limit = skin - 0.4 * (skin - p.min()) if skin - p.min() > 200 else -1
+    out = []
+    for m in (p < limit, q < limit):
+        _, label, stats, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=8)
+        out.append(m & np.isin(label, np.flatnonzero(stats[:, 2:4].max(1) >= 5)))
+    return out
+
+
 def face(glb, art, folder, sheets):
     """Comparison with the face design sheet. Picks out the iris, lashes and mouth by color and compares their positions."""
     f = art["face"]
@@ -290,10 +368,9 @@ def face(glb, art, folder, sheets):
     # In the design sheet, the heights and positions of the left and right eyes and the heights of the mouth corners differ. Compare the mouth only on the half on the character's left.
     # The model has them aligned to the middle, so move them back by that amount before comparing
     move = f["eye_shift"]
-    for name, pick, (a, b, c, d), (dx, dy) in (("iris", iris, f["eyes"], move), ("lashes", dark, f["eyes"], move), ("mouth line", dark, f["mouth"], (0, 0))):
-        p = pick(design[b - y0 : d - y0, a - x0 : c - x0])
-        q = pick(frame[b - y0 + dy : d - y0 + dy, a - x0 + dx : c - x0 + dx])
-        p, q = (cv2.morphologyEx(m.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)).astype(bool) for m in (p, q))
+    wide = lambda pick: lambda *both: [cv2.morphologyEx(pick(q).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)).astype(bool) for q in both]
+    for name, pick, (a, b, c, d), (dx, dy) in (("iris", wide(iris), f["eyes"], move), ("lashes", wide(dark), f["eyes"], move), ("mouth line", lines, f["mouth"], (0, 0))):
+        p, q = pick(design[b - y0 : d - y0, a - x0 : c - x0], frame[b - y0 + dy : d - y0 + dy, a - x0 + dx : c - x0 + dx])
         if not (p.any() and q.any()):  # not painted yet, or the color is different and it cannot be recognized
             out[name] = {"overlap": 0.0, "center offset (mm)": np.inf, "size difference (mm)": np.inf}
             continue

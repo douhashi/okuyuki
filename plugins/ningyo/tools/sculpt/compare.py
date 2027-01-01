@@ -6,8 +6,8 @@
 
 Usage: ningyo run tools/sculpt/compare.py <model.vrm> <body reference.npz> <head reference.npz> <settings JSON> <result.json> <comparison image.png> [area (body, head, expressions, or the name of a body part in the settings; all if omitted)...]
 Front and side images alone do not show dents seen from an angle or differences in depth. So it compares the distance and the curvature between the solid shapes, and also draws them from different directions and compares the outline and the depth for each direction.
-For an unfinished model, list only the finished parts as areas. If the parts of an area are not in the model, it counts as a failure.
-A dent is measured as how far the surface within 12mm rises on average, seen from one point of the surface (mm), minus the value of the reference at the same place. If a value is outside the limits (limits.json), it exits with 1.
+For an unfinished model, list only the finished parts as areas. If the parts of an area are not in the model, it counts as a failure. So does a body part that has no surface to compare within its heights in the settings.
+A dent is measured as how far the surface within 12mm rises on average, seen from one point of the surface (mm), minus the value of the reference at the same place. Where a body part has regular pleats, the surface is looked at only along the pleat, so the valley of a pleat is not a dent, but a dent in a valley or on a ridge is. If a value is outside the limits (limits.json), it exits with 1.
 """
 
 import json
@@ -21,7 +21,7 @@ from scipy.spatial.transform import Rotation
 
 sys.dont_write_bytecode = True  # do not write into the tools folder
 sys.path.insert(0, str(Path(__file__).parent))
-from face_fit import rims
+from face_fit import jut, rims
 from quality import STRENGTHS, Glb, fill, judge, limits, outline
 
 # Colors of the comparison images. The material names of the finished face and the part names of the head reference
@@ -29,6 +29,10 @@ LOOK = {"Face": (215, 222, 240), "Ear": (215, 222, 240), "Sclera": (255, 255, 25
 REFERENCE = {"skin": LOOK["Face"], "back_of_head": LOOK["Face"], "sclera": LOOK["Sclera"], "iris": LOOK["Eye"], "brow": LOOK["Brow"], "lash": LOOK["Lash"], "eyeline": LOOK["Lash"], "mouth": LOOK["Mouth"]}
 RADIUS = 0.012
 SAMPLE = 5000
+# How pleats are told from dents
+ACROSS = 0.15  # how far the other valleys are looked for, along the cloth (m)
+CLOSE = 0.008  # points nearer than this belong to the same valley (m)
+WAVE = 1.0  # valleys shallower than this, measured like a dent, are not looked at (mm). They are within the limit by themselves, and so is a part whose value is not over this
 EAR = -0.015  # heads are compared only in front of the ears of the reference (m)
 # Directions from which the head is viewed (degrees left-right and up-down from the front). The body is viewed every 30 degrees all the way around, horizontally, from above and from below
 HEAD_TURNS = [(a, e) for e in (0, 30, -30) for a in range(-90, 91, 30)]
@@ -92,6 +96,127 @@ class Surface:
             h = np.bincount(a, e @ n[k], 8)[count > 0] / count[count > 0]
             out[k] = h.mean() * 1000 if len(h) >= 6 else 0
         return out
+
+
+class Pleats:
+    """Measures dents in cloth with regular pleats.
+
+    The valley of a pleat goes on along a line, and there are more valleys like it beside it, with ridges between them. So where there are pleats, a point is compared only with the surface before and behind it along the pleat, not with the ridges beside it. A single groove, such as a bad seam, has no others beside it and is measured like any other place.
+    """
+
+    def __init__(self, m):
+        self.m, self.rise, self.bends = m, m.dent(m.v, m.n), {}
+        a, b, c = (m.v[m.f[:, k]] for k in range(3))
+        self.faces = np.cross(b - a, c - a) * 1e6  # the direction each face faces. A larger face counts more
+        self.middles = cKDTree((a + b + c) / 3)
+        self.wide = max(np.linalg.norm(k - self.middles.data, axis=1).max() for k in (a, b, c))  # of the largest face, from its middle
+        # The deepest value close to each vertex, on the same side of the cloth. So a line that crosses a valley between two vertices still finds its depth
+        pairs = cKDTree(m.v).query_pairs(CLOSE, output_type="ndarray")
+        a, b = pairs[(m.n[pairs[:, 0]] * m.n[pairs[:, 1]]).sum(1) > 0.2].T
+        self.crest = self.rise.copy()
+        np.maximum.at(self.crest, a, self.rise[b])
+        np.maximum.at(self.crest, b, self.rise[a])
+
+    def run(self, q):
+        """The direction in which the pleats around the vertex q run. All the faces of pleats are parallel to it."""
+        around, front = self.faces[self.middles.query_ball_point(self.m.v[q], 3 * RADIUS)], self.m.n[q]
+        for _ in range(4):  # first by the vertex, which may be on the side of a pleat, and then by the direction the cloth faces as a whole
+            facing = around[around @ front > 0.2 * np.linalg.norm(around, axis=1)]  # without the thickness of the cloth at a hem
+            if not len(facing):
+                return None
+            front = facing.sum(0) / np.linalg.norm(facing.sum(0))
+        return np.linalg.eigh(facing.T @ facing)[1][:, 0]
+
+    def walk(self, q, w, far):
+        """Cut the surface by the plane through the vertex q that faces w, and follow the cut to both sides of q for the length far (m). [(positions from q, dent values, deepest values close to them, the nearest vertices)]"""
+        above = ((self.m.v - self.m.v[q]) @ w > -1e-7)[self.m.f]  # not exactly through the vertex, so that every face is cut at two edges
+        cut = np.flatnonzero((above[:, 0] != above[:, 1]) | (above[:, 1] != above[:, 2]))
+        cut = cut[np.linalg.norm(self.middles.data[cut] - self.m.v[q], axis=1) < far + self.wide]
+        links = {}
+        for t, over in zip(self.m.f[cut].tolist(), above[cut].tolist()):
+            one, two = [(min(t[i], t[j]), max(t[i], t[j])) for i, j in ((0, 1), (1, 2), (2, 0)) if over[i] != over[j]]
+            links.setdefault(one, []).append(two)
+            links.setdefault(two, []).append(one)
+        around = {e for e in links if q in e}
+        out = []
+        for e in [k for k in around if any(j not in around for j in links[k])]:
+            seen, line = set(around), []
+            while e:
+                seen.add(e)
+                line.append(e)
+                e = next((k for k in links[e] if k not in seen), None)
+            a, b = np.transpose(line)
+            p, r = self.m.v[a] - self.m.v[q], self.m.v[b] - self.m.v[q]
+            share = (p @ w + 1e-7) / ((p - r) @ w)
+            at = p + (r - p) * share[:, None]
+            keep = np.cumsum(np.linalg.norm(np.diff(at, axis=0, prepend=0), axis=1)) < far + self.wide
+            out.append((at[keep], (self.rise[a] + (self.rise[b] - self.rise[a]) * share)[keep], np.maximum(self.crest[a], self.crest[b])[keep], np.where(share < 0.5, a, b)[keep]))
+        return out
+
+    def beside(self, q, along):
+        """Looks at the other valleys beside the vertex q. Returns the depth (mm) that at least 2 of them reach, and vertices on the cloth beside q. The depth is None where there are no 2 others, so no pleats."""
+        found, spots = [], []
+        for at, rises, crests, k in self.walk(q, along, ACROSS):
+            depth = []  # of each valley. A ridge separates two valleys, and the valley that q itself is in is not counted
+            for rise, crest in zip(rises, crests):
+                if rise < 0:
+                    depth.append(0.0)
+                elif rise > WAVE / 4 and depth:
+                    depth[-1] = max(depth[-1], crest)
+            found += [d for d in depth if d > WAVE / 2]
+            spots += k[np.linalg.norm(at, axis=1) > 2 * RADIUS].tolist()
+        found.sort()
+        return (found[-2] if len(found) > 1 and found[-1] > WAVE else None), spots
+
+    def lengthwise(self, q, along):
+        """How far the surface rises (mm) within RADIUS before and behind the vertex q along the pleat. The far points count more, so that a round dent has the same value as in dent() of Surface."""
+        n = self.m.n[q]
+        along = along - n * (along @ n)
+        if np.linalg.norm(along) < 0.5:
+            return 0.0
+        along /= np.linalg.norm(along)
+        sides, steps = [], np.linspace(0, RADIUS, 13)[1:]
+        for at, *_ in self.walk(q, np.cross(n, along), RADIUS):
+            x = np.abs(at @ along)
+            on = np.cumprod(np.diff(x, prepend=0) >= 0).astype(bool)  # up to where the cut turns back
+            if on.any() and x[on][-1] > RADIUS / 2:
+                near = steps[steps <= x[on][-1]]
+                sides.append(np.interp(near, np.r_[0, x[on]], np.r_[0, (at @ n)[on]]) @ near / near.sum() * 1000)
+        return float(np.mean(sides)) if sides else 0.0
+
+    def dent(self, q, rise):
+        """The dent value (mm) of the vertex q, whose value without regard to pleats is rise. What at least 2 other places beside it have too belongs to the pleats."""
+        along = self.run(q) if rise > 0 else None
+        if along is None:
+            return rise
+        own = self.lengthwise(q, along)
+        if max(own, rise) < WAVE / 2:
+            return rise
+        others, spots = self.beside(q, along)
+        if others is None:  # near a wavy hem, the cut across the pleats soon leaves the cloth. So look at the same pleat a little farther from the hem too
+            others = next((d for k in self.farther(q, along) if (d := self.beside(k, along)[0]) is not None), None)
+            spots = []
+        if others is None:
+            return rise
+        if own > rise:  # a dent on a ridge, or a bend that every ridge has, such as the flare of a frill
+            bends = sorted(self.bend(k) for k in set(spots))
+            own = max(rise, own - max(0, bends[-2])) if len(bends) > 1 else rise
+        return max(own, rise - others)  # a valley deeper than the others is still a dent
+
+    def farther(self, q, along):
+        """The vertices 2 * RADIUS before and behind the vertex q along the pleat, where the cloth goes on that far."""
+        across = np.cross(self.m.n[q], along)
+        if np.linalg.norm(across) < 0.5:
+            return []
+        ends = ((np.linalg.norm(at, axis=1), k) for at, _, _, k in self.walk(q, across, 2 * RADIUS))
+        return [k[np.argmax(far >= 2 * RADIUS)] for far, k in ends if far.max() >= 2 * RADIUS]
+
+    def bend(self, q):
+        """lengthwise() of a vertex beside the one that is measured. Kept, because the same vertex is beside many."""
+        if q not in self.bends:
+            along = self.run(q)
+            self.bends[q] = 0.0 if along is None else self.lengthwise(q, along)
+        return self.bends[q]
 
 
 def pick(v, count):
@@ -188,6 +313,12 @@ class Head:
         clear = np.full((1, 1, 4), 255, np.uint8)
         skin, *eyes = (self.draw(v, f, view, np.zeros((len(v), 2)), clear) for v, f in ((self.v, self.f), *self.eyes))
         return skin, np.max(eyes, axis=0, initial=-np.inf)
+
+    def front(self):
+        """The points (x, y, z) of the skin seen from the front, one for each pixel. Even where the faces are large, no height is left without points."""
+        z, _ = self.seen((0, 0))
+        row, column = np.nonzero(np.isfinite(z))
+        return np.stack([FRAME[0] + (column + 0.5) / self.SCALE, self.pivot[1] + FRAME[1] - (row + 0.5) / self.SCALE, z[row, column]], 1)
 
     def region(self, view, depth):
         """The range drawn in depth. Holes of the eyes and mouth are filled. Places left empty by skin outside the range to compare (the chin tip or behind the ears) are not filled.
@@ -331,31 +462,47 @@ def worst(table, name):
     return table[view][name], view
 
 
+LOST = "the model does not have the parts"
+NEAR = 0.05  # a surface farther than this from the reference is not a counterpart of it (m)
+
+
 def bodies(glb, art, body, wanted, out):
-    """Body parts: the distance from the surface of the reference, and dents."""
+    """Body parts: the distance from the surface of the reference, and dents. Returns the parts that cannot be compared: {part: reason}"""
     parts = {}
     for _, name, v, f, *_ in glb.parts():
         for part in wanted:
             if name in art["parts"][part]["materials"]:
                 parts.setdefault(part, []).append((v.astype(float), f))
+    lost = {part: LOST for part in wanted if part not in parts}
     for part, pieces in parts.items():
         rule = art["parts"][part]
         at = np.cumsum([0, *[len(v) for v, _ in pieces]])
         m = Surface(np.concatenate([v for v, _ in pieces]), np.concatenate([f + a for a, (_, f) in zip(at, pieces)]))
         low, high = rule.get("height", [-1, 3])
         keep = np.flatnonzero((m.v[:, 1] > low) & (m.v[:, 1] < high))
+        where = f"at the heights {low:g} to {high:g} m"
+        if not np.isin(keep, m.f).any():  # vertices without faces are not a surface
+            lost[part] = f"the model has no surface {where}"
+            continue
         q = keep[pick(keep, SAMPLE)]
         s, i = body.signed(m.v[q])
-        close = np.abs(s) < 0.05
+        close = np.abs(s) < NEAR
+        if not close.any():
+            lost[part] = f"no surface of the model is within {NEAR * 1000:g} mm of the reference {where}"
+            continue
         out[part] = {}
         if rule["kind"] == "skin":
             out[part] |= {"distance from the reference (mean mm)": np.abs(s[close]).mean() * 1000, "distance from the reference (95% mm)": np.percentile(np.abs(s[close]), 95) * 1000}
         else:
             out[part] |= {"reference poke-through ratio": (s[close] < -0.002).mean(), "gap to the reference (median mm)": np.median(s[close]) * 1000}
-        extra = m.dent(m.v[q], m.n[q]) - np.maximum(0, body.dent(body.p[i], body.m[i]))
+        rise, usual = m.dent(m.v[q], m.n[q]), np.maximum(0, body.dent(body.p[i], body.m[i]))
+        extra = rise - usual
+        if np.percentile(extra, 99.5) > WAVE:
+            pleats = Pleats(m)
+            extra = np.array([pleats.dent(k, r) for k, r in zip(q, rise)]) - usual
         k = np.argmax(extra)
         out[part]["dent (99.5% mm)"] = np.percentile(extra, 99.5), [round(float(x), 3) for x in m.v[q[k]]]
-    return set(wanted) - set(parts)
+    return lost
 
 
 def silhouettes(glb, art, base, out, picture, hands):
@@ -389,10 +536,10 @@ def silhouettes(glb, art, base, out, picture, hands):
 
 
 def heads(glb, art, reference, wanted, out, picture):
-    """Head and expressions: surface error, eye corners, dents, outline and depth for each direction, how it moves, and gaps in closed eyes."""
+    """Head and expressions: surface error, eye corners, dents, outline and depth for each direction, how it moves, and gaps in closed eyes. Returns the areas that cannot be compared: {area: reason}"""
     face = next(((v.astype(float), f, moves) for _, name, v, f, _, _, moves, _ in glb.parts() if name == "Face"), None)
     if face is None:
-        return wanted
+        return dict.fromkeys(wanted, LOST)
     v, f, moves = face
     marks, low, skip = art["face"]["marks"], art["face"]["low"], art["face"]["skip"]
     # The upper end of the comparison. If it crossed the eyes, a small difference in the eyelid line would open the eye hole to the outside, and the outline would cut in to the edge of the eye
@@ -432,6 +579,7 @@ def heads(glb, art, reference, wanted, out, picture):
         out["head"] = {
             "distance from the reference (mean mm)": gap.mean(),
             "distance from the reference (95% mm)": (np.percentile(gap, 95), [round(float(x), 3) for x in m.v[near[np.argmax(gap)]]]),
+            "chin ahead of the profile above it (mm)": jut(mine().front(), chin),
             "eye corner depth error (max mm)": max(eye),
             "dent (99.5% mm)": dent,
             "outline error (worst view mm)": worst(table, "outline error (95% mm)"),
@@ -498,7 +646,7 @@ def heads(glb, art, reference, wanted, out, picture):
         sides = [(0, 0), (45, 0), (90, 0)]
         rows = [np.hstack([row(look(e), sides), row(base(e), sides)]) for e in moves if f"skin/{e}" in reference]
         cv2.imwrite(str(picture.with_stem(picture.stem + "-expressions")), cv2.resize(np.vstack(rows), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA))
-    return set()
+    return {}
 
 
 def main(model, body, head, config, result, picture, *only):
@@ -510,7 +658,7 @@ def main(model, body, head, config, result, picture, *only):
     only = set(only) or {"body", "head", "expressions"}
     base, out = np.load(body), {}
     parts = [p for p in art["parts"] if "body" in only or p in only]
-    missing = bodies(glb, art, Surface(base["vertices"], base["triangles"]), parts, out) if parts else set()
+    missing = bodies(glb, art, Surface(base["vertices"], base["triangles"]), parts, out) if parts else {}
     if parts and not missing:
         silhouettes(glb, art, base, out, picture, "hand" not in config)
         if "body" not in only:  # Until there are clothes, the overhang cannot be measured. Use only the image
@@ -518,8 +666,8 @@ def main(model, body, head, config, result, picture, *only):
     if only & {"head", "expressions"}:
         missing |= heads(glb, art, dict(np.load(head)), only & {"head", "expressions"}, out, picture)
     bad = bool(missing)
-    for part in sorted(missing):
-        print(f"✗ {part}: the model does not have the parts")
+    for part, reason in sorted(missing.items()):
+        print(f"✗ {part}: {reason}")
     bad |= judge({f"{part} / {name}": value for part, values in out.items() for name, value in values.items() if name not in ("by_view", "by_combination")}, limits("reference", config))
     Path(result).write_text(json.dumps(out, ensure_ascii=False, indent=2, default=float) + "\n")
     return bad

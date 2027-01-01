@@ -46,7 +46,7 @@ def drawn(sheet, ground, view):
     return im, np.linalg.norm(lab(im) - lab(ground[None, None]), axis=2) > 5
 
 
-def made(part, view, mask):
+def made(part, view, mask, ground):
     """The image and shape of the model, moved to where it overlaps the sample most."""
     across, up = (np.array(view[k], float) / np.linalg.norm(view[k]) for k in ("across", "up"))
     assert abs(across @ up) < 1e-3, "across and up are not at a right angle"
@@ -56,7 +56,7 @@ def made(part, view, mask):
     lo, hi = (np.array([f(v @ across), f(v @ up)]) for f in (np.min, np.max))
     # Draw with a margin as large as the sample frame, and look for the place where the shapes overlap most
     box = (lo[0] - w / FINE, hi[1] + h / FINE, hi[0] + w / FINE, lo[1] - h / FINE)
-    im, body = paint(part, across, up, toward, box, FINE)
+    im, body = paint(part, across, up, toward, box, FINE, back=ground)
     score = cv2.matchTemplate(body.astype(np.float32), mask.astype(np.float32) * 2 - 1, cv2.TM_CCORR)
     x, y = cv2.minMaxLoc(score)[3]
     return im[y : y + h, x : x + w], body[y : y + h, x : x + w]
@@ -90,7 +90,7 @@ def main(model, config, result, picture):
         ground = np.median(sheet.reshape(-1, 3), 0).astype(np.uint8)  # the plain background covers the largest area
         for name, view in accessories[node]["views"].items():
             a, mask = drawn(sheet, ground, view)
-            b, body = made(Only(glb, node, view.get("only")), view, mask)
+            b, body = made(Only(glb, node, view.get("only")), view, mask, ground)
             got, far = compare(a, mask, b, body)
             values |= {f"{node} / {name} / {k}": float(v) for k, v in got.items()}
             b = np.where(body[..., None], b, ground)

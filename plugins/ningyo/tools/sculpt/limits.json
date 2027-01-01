@@ -30,6 +30,7 @@
     { "for": ["body outline", "overhang"], "max": 12 },
     { "for": ["head /", "distance from the reference (mean"], "max": 2 },
     { "for": ["head /", "distance from the reference (95%"], "max": 6 },
+    { "for": ["head /", "chin ahead"], "max": 5 },
     { "for": ["head /", "eye corner"], "max": 3 },
     { "for": ["head /", "dent"], "max": 0.35 },
     { "for": ["head /", "outline error"], "max": 15 },

@@ -24,7 +24,10 @@ from quality import Glb, verdict
 
 EAR = -0.015  # depth of the border that leaves out the ears and what is behind them (m)
 # Limits after fitting (mm)
-LIMITS = {"eye corner error (max)": 0.1, "outline error (mean)": 1.0, "profile error (mean)": 1.0}
+LIMITS = {"eye corner error (max)": 0.1, "outline error (mean)": 1.0, "profile error (mean)": 1.0, "chin ahead of the profile above it": 5}
+LEAST = 5  # the number of points that a smooth curve needs
+# How far apart `low` and the upper end of a range must be, so that there are LEAST points between them (m)
+ROOM = {"ear": 0.024, "brow": 0.025}
 
 
 def load(path):
@@ -73,11 +76,40 @@ def landmarks(v, f):
     """The landmarks on the skin of the shared head reference. {name: vertex number (eye has 4: inner corner, outer corner, top and bottom; middle has the whole center line)}"""
     middle = np.flatnonzero(np.abs(v[:, 0]) < 5e-4)
     middle = middle[v[middle, 2] > 0.03]
+    chin = middle[np.argmin(v[middle, 1])]
+    middle = middle[v[middle, 2] >= v[chin, 2]]  # the underside of the chin is at the same heights as the profile but behind it, so fitting it to the profile would push it out
     rings = rims(f)
     eye = next(r for r in rings if 0.02 < v[r, 0].min() and v[r, 1].min() > v[middle, 1].min() + 0.05)
     mouth = next(r for r in rings if np.ptp(v[r, 1]) < 0.004)
     lip = middle[np.argmin(np.abs(v[middle, 1] - v[mouth, 1].mean()))]
-    return {"middle": middle, "eye": corners(v, eye), "nose": middle[np.argmax(v[middle, 2])], "chin": middle[np.argmin(v[middle, 1])], "lip": lip}
+    return {"middle": middle, "eye": corners(v, eye), "nose": middle[np.argmax(v[middle, 2])], "chin": chin, "lip": lip}
+
+
+def jut(p, chin):
+    """How far the chin tip is ahead of the profile just above it (mm). p has points of the skin, and chin is the height of the chin tip. Not finite if there are no points to compare."""
+    p = p[(np.abs(p[:, 0]) < 0.005) & (p[:, 2] > 0)]
+    front = lambda low, high: p[(p[:, 1] > chin + low) & (p[:, 1] < chin + high), 2].max(initial=-np.inf)
+    tip, above = front(-0.020, 0.010), front(0.012, 0.020)
+    return float(tip - above) * 1000 if np.isfinite([tip, above]).all() else np.nan
+
+
+def close(marks, upper, count, what):
+    """Stop because there are too few points between the marks `low` and upper to fit the face."""
+    low, high, room = marks["low"], marks[upper], ROOM[upper]
+    sys.exit(f"✗ `low` ({low:g} m) and `{upper}` ({high:g} m) of body.face.marks are too close: there are {count} {what} between them, and {LEAST} are needed. `{upper}` is {(high - low) * 1000:.1f} mm above `low`, and must be more than {room * 1000:g} mm above it. Raise `{upper}` above {low + room:.4f} m, or lower `low` below {high - room:.4f} m")
+
+
+def widths(drawing):
+    """The heights where the width of the face is fitted, and half the width there. Stops with the reason if there are too few."""
+    marks = drawing.face
+    heights = np.arange(marks["low"] + 0.020, marks["ear"] + 0.012, 0.004)  # near the chin tip the face appears joined to the skin of the neck, so leave it out
+    if len(heights) < LEAST:
+        close(marks, "ear", len(heights), "heights to read the width of the face at")
+    half = drawing.face_width(heights, marks["low"])
+    read = np.isfinite(half)
+    if read.sum() < LEAST:
+        sys.exit(f"✗ the width of the face could be read at only {read.sum()} of the {len(heights)} heights that `low` ({marks['low']:g} m) and `ear` ({marks['ear']:g} m) of body.face.marks give, and {LEAST} are needed. The middle of the front view is not skin at {', '.join(f'{y:.4f}' for y in heights[~read])} m. Change `low` or `ear` so that the middle is skin at {LEAST} heights or more. If the middle of the face is somewhere else, correct `middle` of the front view in views")
+    return heights[read], half[read]
 
 
 def sized(v, at, art):
@@ -113,11 +145,20 @@ def main(config, model, out):
     steps = [first]
     v = first(v)
     ratio = [v.copy()]
-    heights = np.arange(art["low"] + 0.020, art["ear"] + 0.012, 0.004)  # near the chin tip the face appears joined to the skin of the neck, so leave it out
-    goal = np.array([(lambda q: (q[0][1] - q[0][0]) / 2)([q for q in drawing.skin("front", y, 0.10) if q[0] < 0 < q[1]]) for y in heights])
+    heights, goal = widths(drawing)
     side = np.arange(art["low"], art["brow"], 0.002)
-    line = np.array([(drawing.row("left", y, 0.16)[0][0], drawing.row("right", y, 0.16)[-1][1]) for y in side])
+    line = np.reshape([(drawing.row("left", y, 0.16)[0][0], drawing.row("right", y, 0.16)[-1][1]) for y in side], (-1, 2))
     line = (line[:, 1] - line[:, 0]) / 2
+
+    def profile(v):
+        """The vertices of the center line in the range where the profile line is fitted, one for each height from the bottom up, and their heights. Stops with the reason if there are too few."""
+        m = middle[np.argsort(v[middle, 1])]
+        m = m[(v[m, 1] > art["low"]) & (v[m, 1] < side.max(initial=art["low"]))]
+        ys, k = np.unique(v[m, 1].round(5), return_index=True)
+        if len(ys) < LEAST:
+            close(art, "brow", len(ys), "points of the shared head to fit to the profile line")
+        return m[k], ys
+
     links = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
     links = links[(v[links, 2] > EAR).all(1)]
 
@@ -146,10 +187,8 @@ def main(config, model, out):
         _, keep = np.unique(np.round(c * 1e4).astype(int), axis=0, return_index=True)
         warp = RBFInterpolator(c[keep], (t - c[:, :2])[keep], kernel="linear", degree=1)
         # Depth: the line of the profile. Gradual differences go to the whole face, and fine differences such as the nose go only to the middle
-        m = middle[np.argsort(v[middle, 1])]
-        m = m[(v[m, 1] > side[0]) & (v[m, 1] < side[-1])]
-        ys, k = np.unique(v[m, 1].round(5), return_index=True)
-        gap = np.interp(ys, side, line) - v[m, 2][k]
+        m, ys = profile(v)
+        gap = np.interp(ys, side, line) - v[m, 2]
         slow = make_smoothing_spline(ys, gap, lam=3e-7)
         fine = lambda y, ys=ys, gap=gap, slow=slow: np.interp(y, ys, gap - slow(ys))
 
@@ -174,7 +213,7 @@ def main(config, model, out):
     m = middle[np.argsort(v[middle, 1])]
     deep = np.interp(side, v[m, 1], v[m, 2]) - line
     print(f"scaled the reference by {scale:.3f}. Profile error: max {np.abs(deep).max() * 1000:.1f}mm")
-    bad = verdict({"eye corner error (max)": miss.max(), "outline error (mean)": np.abs(wide).mean() * 1000, "profile error (mean)": np.abs(deep).mean() * 1000}, LIMITS)
+    bad = verdict({"eye corner error (max)": miss.max(), "outline error (mean)": np.abs(wide).mean() * 1000, "profile error (mean)": np.abs(deep).mean() * 1000, "chin ahead of the profile above it": jut(v, art["chin"])}, LIMITS)
     move = np.abs(v - ratio[0])
     for y in np.arange(art["chin"] + 0.01, art["brow"] + 0.06, 0.01):
         half = lambda p: edge(p, y)[0] * 1000

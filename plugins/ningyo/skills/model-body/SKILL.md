@@ -24,7 +24,7 @@ The source of truth for the methods is [Choosing how to make a surface](../../do
 ## 3. Create
 
 1. **`skin` step**: Make the neck and upper chest, the forearms and the legs. The most reliable shape comes from starting at the surface of the body reference.
-2. **`clothes` step**: Start with the innermost garment and work outward, without patterns. Copy the cross-section tables from the measured tables.
+2. **`clothes` step**: Start with the innermost garment and work outward, without patterns. Copy the cross-section tables from the measured tables. Where a cape or another upper garment hides the cloth below, draw that cloth in ([Lower cloth hidden by upper cloth](../../docs/sculpting.md#lower-cloth-hidden-by-upper-cloth)).
 3. In `body.apart` of `art.json`, write the pairs of parts that must not touch (such as a lining and the leg inside it, or a jacket and the garment under it), by material name. For the pairs you write, poke-through is measured in the checks from the clothes step on. Pairs you do not write are not measured, so check them in the images.
 4. Build with `ningyo model:build $ARGUMENTS`, and measure only the part you fixed with `ningyo model:check $ARGUMENTS <part>`.
 

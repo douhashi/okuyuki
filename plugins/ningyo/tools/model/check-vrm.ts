@@ -20,6 +20,7 @@ import {
 } from "./body.ts";
 import { type Gltf, readGlb } from "./glb.ts";
 import { loadBones, rehearse } from "./rehearse.ts";
+import { hem, legsOutside } from "./skirt.ts";
 
 const motions = resolve(PROJECT, "motions");
 const BONES = [
@@ -60,7 +61,7 @@ function pose(json: Gltf, turns: Map<number, Quaternion>) {
 interface Extra {
   /** The nodes of accessories that can be put on and taken off. */
   accessories?: string[];
-  /** The swinging part of cloth that hangs from the hips. Checks that the legs do not go outside its ring at the height of the hem. */
+  /** The name of the swinging parts of cloth that hangs from the hips, without the numbers. Checks that the legs do not go outside its ring at the height of the hem. */
   skirt?: string;
   /** The fingers from the index finger to the little finger are made separately from each other. */
   apart?: boolean;
@@ -94,20 +95,6 @@ const LINE_GAP: [number, number] = [0.01, 0.025];
 
 /** The fingers to check for being separate. The thumb grows apart from them, so it is not included. */
 const FOUR = ["Index", "Middle", "Ring", "Little"];
-
-/** Whether a point is inside a polygon (looking from above, at x and z). */
-function within(p: Vector3, ring: Vector3[]) {
-  let inside = false;
-  ring.forEach((a, i) => {
-    const b = ring[(i + 1) % ring.length];
-    if (
-      a.z > p.z !== b.z > p.z &&
-      p.x < ((b.x - a.x) * (p.z - a.z)) / (b.z - a.z) + a.x
-    )
-      inside = !inside;
-  });
-  return inside;
-}
 
 /** The two blinks of one eye, and the side of the vertices they move (the sign of x). */
 const WINKS = [
@@ -786,39 +773,15 @@ export function checkVrm(
       },
     );
 
+    test.skipIf(!skirt)("the springs of the cloth make a ring", () => {
+      hem(json, skirt as string);
+    });
+
     test.skipIf(!vrmas.length || !skirt).each(vrmas)(
       "moving with %s does not make the legs come out of the cloth",
       async (vrma) => {
-        const vrm = await loadBones(json);
-        const at = (node: number) =>
-          vrm.scene
-            .getObjectByName(json.nodes[node].name)
-            ?.getWorldPosition(new Vector3()) ?? new Vector3();
-        /** The hem bones of the swinging cloth. */
-        const hem: number[] = json.extensions.VRMC_springBone.springs
-          .filter((s: { name: string }) => s.name.replace(/\d+$/, "") === skirt)
-          .map((s: { joints: { node: number }[] }) => s.joints.at(-1)?.node);
-        const bone = (b: string): Vector3 =>
-          at(json.extensions.VRMC_vrm.humanoid.humanBones[b].node);
-        let out = 0;
-        await rehearse(vrm, resolve(motions, vrma), (time) => {
-          // At the start of a motion, the swinging parts still have the shape of only moving together with the bones. Wait until they hang and settle
-          if (time < 0.5) return;
-          const ring = hem.map(at);
-          const y = ring.reduce((n, p) => n + p.y, 0) / ring.length;
-          for (const side of ["left", "right"]) {
-            // Where the leg is at the height of the hem. Look at the thigh if the hem is above the knee, and at the shin if it is below
-            const knee = bone(`${side}LowerLeg`);
-            const [top, low] =
-              y > knee.y
-                ? [bone(`${side}UpperLeg`), knee]
-                : [knee, bone(`${side}Foot`)];
-            const t = (top.y - y) / (top.y - low.y);
-            const leg = top.lerp(low, Math.min(1, Math.max(0, t)));
-            if (!within(leg, ring)) out += 1;
-          }
-        });
-        expect(out).toBe(0);
+        const path = resolve(motions, vrma);
+        expect(await legsOutside(json, skirt as string, path)).toBe(0);
       },
     );
   });

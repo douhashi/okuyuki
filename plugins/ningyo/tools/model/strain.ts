@@ -1,14 +1,16 @@
 // Makes the surfaces of the moved body (the shape after calculating the swinging parts and the twist of the forearms), and measures the poke-through of parts that must not touch, and the folds of surfaces.
 // Usage: ningyo run tools/model/strain.ts <model name> <motion.vrma,...> <ratio of the time,...> <material>/<material> ... fold/<material> ... hole/<material>+<material> ...
 // hole prints the area (mm²) of holes in the cloth where the background shows through, when the surfaces of the listed materials are seen from many directions. The height and width of the first material decide the range to look at.
-// Adding :left or :right after a material looks only at the character's own left or right part (for example Shoe:left/Shoe:right). Adding @ and part of a bone name looks only at the places that mainly follow that bone (for example Hoodie@LowerArm, Hoodie@hips|spine|chest).
+// Adding :left or :right after a material looks only at the character's own left or right part (for example Shoe:left/Shoe:right). Adding @ and part of a bone name, as written in the file, looks only at the places that mainly follow that bone (for example Hoodie@LowerArm, Hoodie@hips|spine|chest).
 // sink/<material>/<material> prints how deep (mm) the surface of the first material goes behind the surface of the second one. It shows whether they only touch or one is buried in the other. It counts only the places that are reached from an intersection of the two surfaces by staying behind the second one, so a separate part that is completely buried and intersects nothing is not counted.
 // loose/<material>+<connected material>/<material>+<material>+... looks at the first material (such as the temples of glasses) from the side and from diagonally in front. It prints the length (mm) of pieces that look separated from the connected material, because the materials at the end (such as hair) hide the part between.
+// <material>/<material> prints the number of pairs of triangles that cross, also the ones that nobody can see. visible.ts measures how much of them can be seen from outside.
 // The coordinates are positions (m) after moving. The point at the feet, in the middle of the body, is 0.
 import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { MathUtils, Matrix4, type Object3D, Triangle, Vector3 } from "three";
+import { MathUtils, Matrix4, Triangle, Vector3 } from "three";
 import { PROJECT } from "../places.ts";
+import { along, crossings, facesOf } from "./crossings.ts";
 import { readGlb } from "./glb.ts";
 import { duration, loadBones, rehearse } from "./rehearse.ts";
 
@@ -18,32 +20,37 @@ export interface Surface {
   node: string;
   position: ArrayLike<number>;
   index: ArrayLike<number>;
-  /** For each vertex, the name of the bone with the largest weight. */
+  /** For each vertex, the name in the file of the bone with the largest weight. */
   bone: string[];
   moved: Float32Array;
+  /** Whether the back side is drawn too. */
+  double: boolean;
+  /** Whether it is see-through, so that it does not hide what is behind it. */
+  clear: boolean;
 }
 
-/** Play a motion from the start and pass the moved surfaces to each at every ratio of the time in parts. The swinging parts have the same shape every time. */
+/** path: a VRM file, or its contents. Play a motion from the start and pass the moved surfaces to each at every ratio of the time in parts. The swinging parts have the same shape every time. */
 export async function strained(
-  path: string,
+  path: string | Uint8Array,
   vrma: string | Uint8Array,
   parts: number[],
   each: (surfaces: Surface[], time: number) => void,
 ) {
   const { json, accessor } = readGlb(path);
-  const vrm = await loadBones(json);
+  const { vrm, node: boneOf } = await loadBones(json);
   const surfaces = json.nodes.flatMap((node) => {
     if (node.mesh === undefined || node.skin === undefined) return [];
     const skin = json.skins[node.skin];
     const inverse = accessor(skin.inverseBindMatrices);
-    const bones = skin.joints.map(
-      (j) => vrm.scene.getObjectByName(json.nodes[j].name) as Object3D,
-    );
+    const bones = skin.joints.map(boneOf);
     return json.meshes[node.mesh].primitives.map((p) => {
       const joints = accessor(p.attributes.JOINTS_0);
       const position = accessor(p.attributes.POSITION);
+      const { name, doubleSided, alphaMode } = json.materials[p.material];
       return {
-        material: json.materials[p.material].name,
+        material: name,
+        double: !!doubleSided,
+        clear: alphaMode === "BLEND",
         node: node.name,
         position,
         index: accessor(p.indices),
@@ -52,7 +59,7 @@ export async function strained(
         // The weights are written from the largest
         bone: Array.from(
           { length: position.length / 3 },
-          (_, i) => bones[joints[i * 4]].name,
+          (_, i) => json.nodes[skin.joints[joints[i * 4]]].name,
         ),
         moved: new Float32Array(position.length),
         bones,
@@ -90,9 +97,9 @@ export async function strained(
   });
 }
 
-/** The vertex numbers of the selected surfaces. Each selection is computed only once. */
+/** The triangles of the surfaces selected with "material:side@bone": where each one starts in index. Each selection is computed only once. */
 const picked = new WeakMap<Surface[], Map<string, [Surface, Uint32Array][]>>();
-function pick(surfaces: Surface[], what: string) {
+export function pick(surfaces: Surface[], what: string) {
   const kept =
     picked.get(surfaces) ?? new Map<string, [Surface, Uint32Array][]>();
   picked.set(surfaces, kept);
@@ -105,16 +112,16 @@ function pick(surfaces: Surface[], what: string) {
   const some = surfaces
     .filter((s) => s.material === material)
     .map((s): [Surface, Uint32Array] => {
-      const ids: number[] = [];
+      const starts: number[] = [];
       for (let t = 0; t < s.index.length; t += 3) {
         const x = s.position[s.index[t] * 3];
         if (side && x > 0 !== (side === "left")) continue;
         if (only && !only.test(s.bone[s.index[t]])) continue;
-        ids.push(s.index[t], s.index[t + 1], s.index[t + 2]);
+        starts.push(t);
       }
-      return [s, Uint32Array.from(ids)];
+      return [s, Uint32Array.from(starts)];
     });
-  if (!some.some(([, ids]) => ids.length))
+  if (!some.some(([, starts]) => starts.length))
     throw new Error(`there is no surface for ${what}`);
   kept.set(what, some);
   return some;
@@ -124,125 +131,18 @@ function pick(surfaces: Surface[], what: string) {
 export function triangles(surfaces: Surface[], what: string, at = "moved") {
   const some = pick(surfaces, what);
   const out = new Float32Array(
-    some.reduce((n, [, ids]) => n + ids.length * 3, 0),
+    some.reduce((n, [, starts]) => n + starts.length * 9, 0),
   );
   let k = 0;
-  for (const [s, ids] of some) {
+  for (const [s, starts] of some) {
     const from = at === "rest" ? s.position : s.moved;
-    for (const i of ids) {
-      out[k++] = from[i * 3];
-      out[k++] = from[i * 3 + 1];
-      out[k++] = from[i * 3 + 2];
-    }
-  }
-  return out;
-}
-
-/** The point where the segment p–q passes through a triangle (starting at number k of t). */
-function through(
-  s: Float32Array,
-  p: number,
-  q: number,
-  t: Float32Array,
-  k: number,
-) {
-  const [e1x, e1y, e1z] = [
-    t[k + 3] - t[k],
-    t[k + 4] - t[k + 1],
-    t[k + 5] - t[k + 2],
-  ];
-  const [e2x, e2y, e2z] = [
-    t[k + 6] - t[k],
-    t[k + 7] - t[k + 1],
-    t[k + 8] - t[k + 2],
-  ];
-  const [dx, dy, dz] = [s[q] - s[p], s[q + 1] - s[p + 1], s[q + 2] - s[p + 2]];
-  const [hx, hy, hz] = [
-    dy * e2z - dz * e2y,
-    dz * e2x - dx * e2z,
-    dx * e2y - dy * e2x,
-  ];
-  const a = e1x * hx + e1y * hy + e1z * hz;
-  if (Math.abs(a) < 1e-15) return;
-  const [sx, sy, sz] = [s[p] - t[k], s[p + 1] - t[k + 1], s[p + 2] - t[k + 2]];
-  const u = (sx * hx + sy * hy + sz * hz) / a;
-  if (u < 0 || u > 1) return;
-  const [gx, gy, gz] = [
-    sy * e1z - sz * e1y,
-    sz * e1x - sx * e1z,
-    sx * e1y - sy * e1x,
-  ];
-  const v = (dx * gx + dy * gy + dz * gz) / a;
-  if (v < 0 || u + v > 1) return;
-  const w = (e2x * gx + e2y * gy + e2z * gz) / a;
-  if (w <= 1e-6 || w >= 1 - 1e-6) return;
-  return new Vector3(s[p] + w * dx, s[p + 1] + w * dy, s[p + 2] + w * dz);
-}
-
-const CELL = 0.012;
-/** The places where the surfaces a and b intersect: the point, and where the triangle starts in a. One for each pair of triangles. */
-export function meet(a: Float32Array, b: Float32Array) {
-  const span = (t: Float32Array, i: number, k: number) => [
-    Math.min(t[i + k], t[i + 3 + k], t[i + 6 + k]),
-    Math.max(t[i + k], t[i + 3 + k], t[i + 6 + k]),
-  ];
-  const cells = (t: Float32Array, i: number, each: (key: number) => void) => {
-    const [x, y, z] = [0, 1, 2].map((k) =>
-      span(t, i, k).map((v) => Math.floor(v / CELL) + 512),
-    );
-    for (let p = x[0]; p <= x[1]; p++)
-      for (let q = y[0]; q <= y[1]; q++)
-        for (let r = z[0]; r <= z[1]; r++) each((p * 1024 + q) * 1024 + r);
-  };
-  const grid = new Map<number, number[]>();
-  for (let i = 0; i < b.length; i += 9)
-    cells(b, i, (key) => {
-      const some = grid.get(key);
-      if (some) some.push(i);
-      else grid.set(key, [i]);
-    });
-  const out: { at: Vector3; triangle: number }[] = [];
-  const all = [0, 1, 2].map((k) => {
-    let [low, high] = [Infinity, -Infinity];
-    for (let i = k; i < b.length; i += 3) {
-      low = Math.min(low, b[i]);
-      high = Math.max(high, b[i]);
-    }
-    return [low, high];
-  });
-  for (let i = 0; i < a.length; i += 9) {
-    if (
-      all.some(([low, high], k) => {
-        const [from, to] = span(a, i, k);
-        return to < low || from > high;
-      })
-    )
-      continue;
-    const near = new Set<number>();
-    cells(a, i, (key) => {
-      for (const j of grid.get(key) ?? []) near.add(j);
-    });
-    const box = [0, 1, 2].map((k) => span(a, i, k));
-    for (const j of near) {
-      if (
-        box.some(([low, high], k) => {
-          const [from, to] = span(b, j, k);
-          return to < low || from > high;
-        })
-      )
-        continue;
-      for (const [p, q] of [
-        [0, 3],
-        [3, 6],
-        [6, 0],
-      ]) {
-        const hit =
-          through(a, i + p, i + q, b, j) ?? through(b, j + p, j + q, a, i);
-        if (!hit) continue;
-        out.push({ at: hit, triangle: i });
-        break;
+    for (const t of starts)
+      for (let c = t; c < t + 3; c++) {
+        const i = s.index[c] * 3;
+        out[k++] = from[i];
+        out[k++] = from[i + 1];
+        out[k++] = from[i + 2];
       }
-    }
   }
   return out;
 }
@@ -678,12 +578,12 @@ export function measure(surfaces: Surface[], rule: string) {
   }
   if (a === "sink") {
     const [from, to] = [triangles(surfaces, b), triangles(surfaces, c)];
-    const hits = meet(from, to);
+    const hits = crossings(facesOf(from), facesOf(to));
     if (!hits.length) return { value: 0, note: "" };
     const { depth, at } = sink(
       from,
       to,
-      hits.map((hit) => hit.triangle),
+      hits.map((hit) => hit.a * 9),
     );
     return { value: depth, note: `mm ${places([at])}` };
   }
@@ -696,10 +596,13 @@ export function measure(surfaces: Surface[], rule: string) {
     );
     return { value: length, note: `mm left-right ${turn}° ${places([at])}` };
   }
-  const hits = meet(triangles(surfaces, a), triangles(surfaces, b));
+  const hits = crossings(
+    facesOf(triangles(surfaces, a)),
+    facesOf(triangles(surfaces, b)),
+  );
   return {
     value: hits.length,
-    note: ` pairs ${places(hits.map((hit) => hit.at))}`,
+    note: ` pairs ${places(hits.map(({ from, to }) => new Vector3(...along(from, to, 0.5))))}`,
   };
 }
 

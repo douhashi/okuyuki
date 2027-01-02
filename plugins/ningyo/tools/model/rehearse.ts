@@ -6,15 +6,17 @@ import {
   type VRMAnimation,
   VRMAnimationLoaderPlugin,
 } from "@pixiv/three-vrm-animation";
-import { AnimationMixer } from "three";
+import { AnimationMixer, type Object3D } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { type Gltf, writeGlb } from "./glb.ts";
 
 /** The time step for calculating the swinging parts (seconds). */
 const STEP = 1 / 60;
 
-/** Read only the bones and the swinging parts. Textures and surfaces cannot be read without a DOM, so they are left out. */
-export async function loadBones(json: Gltf): Promise<VRM> {
+/** Read only the bones and the swinging parts. Textures and surfaces cannot be read without a DOM, so they are left out. node gives the bone for a node number of the file. Do not search for a bone by its name, because the loader changes names that have spaces or dots, or that are used twice. */
+export async function loadBones(
+  json: Gltf,
+): Promise<{ vrm: VRM; node: (index: number) => Object3D }> {
   const { VRMC_vrm, VRMC_springBone } = json.extensions;
   const bones = writeGlb(
     {
@@ -40,8 +42,25 @@ export async function loadBones(json: Gltf): Promise<VRM> {
   );
   const loader = new GLTFLoader();
   loader.register((parser) => new VRMLoaderPlugin(parser));
-  return (await loader.parseAsync(bones.buffer as ArrayBuffer, "")).userData
-    .vrm;
+  const { userData, parser } = await loader.parseAsync(
+    bones.buffer as ArrayBuffer,
+    "",
+  );
+  const vrm: VRM = userData.vrm;
+  const nodes: Object3D[] = await parser.getDependencies("node");
+  const moving = new Set<Object3D>();
+  vrm.scene.traverse((o) => moving.add(o));
+  return {
+    vrm,
+    node: (index) => {
+      const found = nodes[index];
+      if (!moving.has(found))
+        throw new Error(
+          `node ${index} "${json.nodes[index]?.name}" is not in the scene of the VRM, so its position during a motion is unknown`,
+        );
+      return found;
+    },
+  };
 }
 
 /** A motion file, or its contents before it is written. */

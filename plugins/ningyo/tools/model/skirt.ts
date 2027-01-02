@@ -1,6 +1,6 @@
 // The ring of swinging parts around the hem of a cloth that hangs from the hips, and whether the legs stay inside it.
 import { Vector3 } from "three";
-import type { Gltf } from "./glb.ts";
+import { type Gltf, unnumbered } from "./glb.ts";
 import { loadBones, rehearse } from "./rehearse.ts";
 
 /** Whether a point is inside a polygon (looking from above, at x and z). */
@@ -21,7 +21,7 @@ function within(p: Vector3, ring: Vector3[]) {
 export function hem(json: Gltf, skirt: string): number[] {
   const springs: { name?: string; joints: { node: number }[] }[] =
     json.extensions.VRMC_springBone?.springs ?? [];
-  const ring = springs.filter((s) => s.name?.replace(/\d+$/, "") === skirt);
+  const ring = springs.filter((s) => s.name && unnumbered(s.name) === skirt);
   if (ring.length < 3) {
     const names = springs.flatMap((s) => (s.name ? [`"${s.name}"`] : []));
     throw new Error(
@@ -38,11 +38,8 @@ export async function legsOutside(
   vrma: string | Uint8Array,
 ) {
   const tips = hem(json, skirt);
-  const vrm = await loadBones(json);
-  const at = (node: number) =>
-    vrm.scene
-      .getObjectByName(json.nodes[node].name)
-      ?.getWorldPosition(new Vector3()) ?? new Vector3();
+  const { vrm, node } = await loadBones(json);
+  const at = (index: number) => node(index).getWorldPosition(new Vector3());
   const bone = (b: string): Vector3 =>
     at(json.extensions.VRMC_vrm.humanoid.humanBones[b].node);
   let out = 0;

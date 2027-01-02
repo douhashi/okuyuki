@@ -34,6 +34,7 @@ The source of truth for the procedure is [2. Making the references](../../docs/p
 2. In the order of [2-1. Measuring](../../docs/pipeline.md#2-1-measuring), write all the values of `art.json` and `MEASURED` in `skeleton.py`. The values in the template are neutral placeholders, so do not leave any of them. For the scale, the center columns and the landmarks, record in `journal.md` the design sheet you read and the values.
 3. Run `ningyo model:ready $ARGUMENTS reference` again until it passes. It now shows, in numbers, how far the height and feet of the 4 figures are off.
 4. Run `ningyo model:reference $ARGUMENTS`, and fix the values that are out of range.
+5. If it prints `no left-right width to fit`, fix it even when the check passes: for `torso`, measure the width by hand and write `widths`, and for `legs`, correct the `range` ([2-2. Body](../../docs/pipeline.md#2-2-body-toolssculptfitpy)). Then run it again.
 
 ## 4. Verify
 

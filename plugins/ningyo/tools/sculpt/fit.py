@@ -39,11 +39,11 @@ for _s in SIDES:
 
 
 def table(gaps, parts):
-    """For each body part, print the mean and largest error and where the largest one is. gaps is [(point to fit, error in mm)]."""
+    """For each body part, print the mean and largest error and where the largest one is. gaps is [(point to fit, error in mm)], and parts has what to print for a part without points."""
     for part in parts:
         mine = [(g, a) for a, g in gaps if a.part == part]
         if not mine:
-            print(f"    {part}: it is inside the clothes")
+            print(f"    {part}: {parts[part]}")
             continue
         most, a = max(mine, key=lambda q: q[0])
         where = ("left-right", "up-down", "front-back")[a.axis]
@@ -154,7 +154,7 @@ def main(config, bones, out):
             weight = 8 if n == "head" or any(f in n for f in FINGERS) else 40
             rows.append(lines[:, i].T * weight)
             rest.append((p - at[i]) * weight)
-        pick, where = np.unique([e[:2] for e, _ in pins], return_inverse=True)
+        pick, where = np.unique(np.array([e[:2] for e, _ in pins], int), return_inverse=True)  # int, because an empty list becomes an array of floats
         moved = np.concatenate([skinned(bj * size, bv[:, pick] * size, r, grown, pick), [(now[pick] - shift) / size], np.tile(slide, (1, len(pick), 1))])
         for (p, q), (e, a) in zip(where.reshape(-1, 2), pins):
             rows.append((moved[:, p, a.axis] * (1 - e[2]) + moved[:, q, a.axis] * e[2])[None] * a.weight)
@@ -176,13 +176,24 @@ def main(config, bones, out):
     miss = {n: float(np.linalg.norm(at[index[n]] - p)) * 1000 for n, p in want.items() if n in index and not n.endswith("Eye") and n != "head"}
     large = {n: m for n, m in miss.items() if not any(f in n for f in FINGERS)}
     off = lambda found: [(a, abs(place(now, e, a.axis) - a.target) * 1000) for e, a in found]
-    gaps = off(apart(now, [edge(now, a) for a in goals]))  # measured at the ends of the finished shape, not at the fixed ends
-    gap = np.array([g for _, g in gaps])
-    print(f"{end}. Size {size:.4f}. Bone offset: max {max(large.values()):.1f}mm ({max(large, key=large.get)}). Outline error: max {gap.max():.1f}mm")
+    ends = [edge(now, a) for a in goals]  # measured at the ends of the finished shape, not at the fixed ends
+    gaps = off(apart(now, ends))
+    parts = dict.fromkeys((a.part for a in goals), "it is inside the clothes")
+    for part in (*art["fit"], "neck"):  # the neck is always fitted, even if it is not in the settings
+        parts.setdefault(part, "no outline could be read from the turnaround to compare")
+    if gaps:
+        gap = [g for _, g in gaps]
+        worst, mean = f"max {max(gap):.1f}mm", np.mean(gap)
+    else:
+        worst, mean = "could not be measured", (np.nan, f"no points to compare: {', '.join(parts)}")
+    print(f"{end}. Size {size:.4f}. Bone offset: max {max(large.values()):.1f}mm ({max(large, key=large.get)}). Outline error: {worst}")
     most = max(float(np.abs(x[[kinds[u].startswith(k) for u in use]]).max()) for k in ("body", "skel"))
-    bad = verdict({"bone offset (mean mm)": np.mean(list(large.values())), "outline error (mean mm)": gap.mean(), "body shape component (multiple of human variation)": most}, LIMITS)
+    bad = verdict({"bone offset (mean mm)": np.mean(list(large.values())), "outline error (mean mm)": mean, "body shape component (multiple of human variation)": most}, LIMITS)
     print("  outline error of each body part")
-    table(gaps, dict.fromkeys(a.part for a in goals))
+    table(gaps, parts)
+    wide = {a.part for e, a in zip(ends, goals) if e is not None and a.axis == 0}  # a part inside the clothes counts too, because its width was compared
+    if unused := [part for part in ("torso", "legs") if part in art["fit"] and part not in wide]:
+        print(f"  no left-right width to fit: {', '.join(unused)} (the width of the body there is a guess. For torso, write widths measured by hand in body.fit. For legs, correct the range)")
     if beyond := off([(e, a) for a in outside(drawing, want, art["fit"], art["parts"]) if (e := edge(now, a)) is not None]):
         print("  error where skin or thin cloth is visible but not in the ranges of body.fit (not included in the mean above or in the limits)")
         table(beyond, dict.fromkeys(a.part for a, _ in beyond))

@@ -1,84 +1,8 @@
-import type { VRMHumanBoneName } from "@pixiv/three-vrm";
-import { MathUtils, Quaternion, Vector3 } from "three";
+import { Vector3 } from "three";
 import { expect, test } from "vitest";
-import { modelOf, restOf, SHARED_BODY } from "../motion/rest.ts";
-import { writeVrma } from "../motion/vrma.ts";
-import type { Gltf } from "./glb.ts";
+import { NAMINGS, positions, raised, ring, wearing } from "./fixture.ts";
+import { loadBones } from "./rehearse.ts";
 import { hem, legsOutside } from "./skirt.ts";
-
-const rest = restOf(modelOf(SHARED_BODY));
-/** The names of the springs of a ring, in the order around the hem. */
-const ring = (name: string, count = 16) =>
-  Array.from({ length: count }, (_, k) => `${name}${k}`);
-
-/** A VRM with only the bones of the shared body, and one spring from the hips to the hem for each name. Its hem is a circle of radius 0.2 m at the middle of the thighs. */
-function wearing(springs: (string | undefined)[]): Gltf {
-  const bones = [...rest.keys()];
-  const nodes = [...rest].map(([name, { position, parent }]) => ({
-    name: name as string,
-    translation: position
-      .clone()
-      .sub((parent && rest.get(parent)?.position) || new Vector3())
-      .toArray() as number[],
-    children: bones.flatMap((b, i) =>
-      rest.get(b)?.parent === name ? [i] : [],
-    ),
-  }));
-  const chains = springs.map((name, k) => {
-    const turn = (2 * Math.PI * k) / springs.length;
-    const [x, z] = [0.2 * Math.sin(turn), 0.2 * Math.cos(turn)];
-    const node = nodes.length;
-    nodes[bones.indexOf("hips")].children.push(node);
-    nodes.push(
-      { name: `top${k}`, translation: [x, 0, z], children: [node + 1] },
-      { name: `hem${k}`, translation: [0, -0.2, 0], children: [] },
-    );
-    const joints = [node, node + 1].map((node) => ({
-      node,
-      stiffness: 4,
-      dragForce: 0.5,
-    }));
-    return { name, joints };
-  });
-  return {
-    scenes: [{ nodes: [bones.indexOf("hips")] }],
-    nodes,
-    extensions: {
-      VRMC_vrm: {
-        specVersion: "1.0",
-        meta: { licenseUrl: "https://vrm.dev/licenses/1.0/" },
-        humanoid: {
-          humanBones: Object.fromEntries(bones.map((b, node) => [b, { node }])),
-        },
-      },
-      VRMC_springBone: { specVersion: "1.0", springs: chains },
-    },
-  } as unknown as Gltf;
-}
-
-/** A motion that keeps one leg raised sideways by this angle (degrees) for 1 second. */
-function raised(side: "left" | "right", angle: number) {
-  const turn = new Quaternion().setFromAxisAngle(
-    new Vector3(0, 0, side === "left" ? 1 : -1),
-    MathUtils.degToRad(angle),
-  );
-  const times = Float32Array.from([0, 1]);
-  const twice = (values: number[]) => Float32Array.from([...values, ...values]);
-  return writeVrma("raised", {
-    duration: 1,
-    rest,
-    rotations: new Map([
-      [
-        `${side}UpperLeg` as VRMHumanBoneName,
-        { times, values: twice(turn.toArray()) },
-      ],
-    ]),
-    hips: {
-      times,
-      values: twice(rest.get("hips")?.position.toArray() as number[]),
-    },
-  });
-}
 
 test("legs that stay inside the ring of the hem are not counted", async () => {
   const json = wearing(ring("Hem"));
@@ -121,4 +45,57 @@ test("a VRM without swinging parts fails in the same way", () => {
   const json = wearing([]);
   json.extensions.VRMC_springBone = undefined;
   expect(() => hem(json, "Hem")).toThrow("in the VRM: none");
+});
+
+test.each(NAMINGS)(
+  "bones with %s in their names give the same count as plain names",
+  async (_, naming) => {
+    const json = wearing(ring("Hem"), { naming });
+    expect(await legsOutside(json, "Hem", raised("left", 0))).toBe(0);
+    const out = await legsOutside(json, "Hem", raised("left", 60));
+    expect(out).toBeGreaterThan(0);
+    expect(out).toBe(
+      await legsOutside(wearing(ring("Hem")), "Hem", raised("left", 60)),
+    );
+  },
+);
+
+/** Put a node in another place than the first scene: in the second scene, or in no scene. */
+function apart(
+  json: ReturnType<typeof wearing>,
+  node: number,
+  second: boolean,
+) {
+  for (const n of json.nodes)
+    n.children = n.children?.filter((child) => child !== node);
+  if (second)
+    (json as unknown as { scenes: object[] }).scenes.push({ nodes: [node] });
+}
+
+test.each([...NAMINGS, ["only one name", () => "bone"] as (typeof NAMINGS)[0]])(
+  "with %s and two scenes, each number gives the bone of that number in the first scene",
+  async (_, naming) => {
+    const json = wearing(ring("Hem"), { naming });
+    const all = positions(json);
+    json.nodes.push({ name: naming("other", json.nodes.length) });
+    apart(json, json.nodes.length - 1, true);
+    const { vrm, node } = await loadBones(json);
+    vrm.scene.updateMatrixWorld(true);
+    for (const [i, at] of all.entries()) {
+      const moved = new Vector3().setFromMatrixPosition(node(i).matrixWorld);
+      expect(moved.distanceTo(at)).toBeLessThan(1e-6);
+    }
+  },
+);
+
+test.each([
+  ["no scene", false],
+  ["another scene", true],
+])("a hem bone in %s stops the check and is named", async (_, second) => {
+  const json = wearing(ring("Hem"));
+  const [node] = hem(json, "Hem");
+  apart(json, node, second);
+  await expect(legsOutside(json, "Hem", raised("left", 0))).rejects.toThrow(
+    `node ${node} "hem0" is not in the scene`,
+  );
 });

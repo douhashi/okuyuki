@@ -57,12 +57,25 @@ Go through this table in order, one row at a time. The steps rewrite the same VR
 
 For each row, do the following.
 
-1. **Make.** Give the row to the subagent `ningyo:model-sculptor` (for `motion`, `ningyo:motion-designer`), and wait until it finishes. Give only the character's name, the skill to use, the step, what was decided in the earlier rows, and the problems to fix from a `revise`. Do not copy the procedure.
-2. **Check.** Have a separately started `ningyo:model-inspector` check the same step. Do not pass on the explanation of the agent that made it. If you do, the inspector will look at the work the same way the maker did.
-3. **Decide.** Look at `ningyo model:status $ARGUMENTS` yourself too, and open 1 or 2 of the images the verdict is based on. If the step passes, commit and go to the next row. If the verdict is `revise`, give the problems to the same agent and go back to 1.
+1. **Make.** Give the row to a newly started subagent `ningyo:model-sculptor` (for `motion`, `ningyo:motion-designer`), and wait until it finishes. Give only the character's name, the skill to use, the step, what was decided in the earlier rows, and, for a fix, the handoff below. Do not copy the procedure.
+2. **Check.** Have a separately started `ningyo:model-inspector` check the same step. Do not pass on the explanation or the handoff of the agent that made it. If you do, the inspector will look at the work the same way the maker did.
+3. **Decide.** Look at `ningyo model:status $ARGUMENTS` yourself too, and open 1 or 2 of the images the verdict is based on. If the step passes, commit and go to the next row. If the verdict is `revise`, or the agent that makes it `stopped`, go back to 1 with a new agent and a handoff. Count the `revise` of each step yourself, because a new agent does not know the earlier ones.
 4. Tell the person who ordered the model, in 2 or 3 lines, which step passed, which values are close to their limits, and what the next step is. Do not wait for a reply.
 
-If a problem concerns the shape of an earlier step, go back to that step. After going back, pass the later steps again with `ningyo model:pass` too. When `final` has passed with the rebuilt VRM, the steps from `skin` to `motion` must pass again with it before shipping. `ningyo model:status $ARGUMENTS` lists the ones that are left.
+If a problem concerns the shape of an earlier step, go back to that step, also with a new agent and a handoff. This includes a motion that pokes through at its peak: the clothes are fixed first, in the order of [When the peak pokes through](../../docs/motion.md#when-the-peak-pokes-through). After going back, pass the later steps again with `ningyo model:pass` too. When `final` has passed with the rebuilt VRM, the steps from `skin` to `motion` must pass again with it before shipping. `ningyo model:pass-all $ARGUMENTS` does this in one command (`ningyo:model-finalize`).
+
+### Handoff
+
+**Never give more work to an agent that has made something.** Start a new one every time, and give it these 4 lines. The rules are in [Handing work to a new agent](../../docs/pipeline.md#handing-work-to-a-new-agent).
+
+```
+To fix: the problems the inspector found (place, direction, how it looks, value and limit)
+Tried: from the handoff of the agent before
+Current values: from the handoff of the agent before
+Images to look at: from the handoff of the agent before, and the images the inspector named (path and direction)
+```
+
+After `stopped`, first look for the cause as in [When a step does not pass](#when-a-step-does-not-pass). Then keep the `To fix` of the agent that stopped, and add what you decided. If there is no handoff from the step you go back to, write `none` in `Tried` and `Current values`.
 
 ### When a step does not pass
 
@@ -74,7 +87,7 @@ If a problem concerns the shape of an earlier step, go back to that step. After 
 ## 3. Final check
 
 1. Give `ningyo:model-review` to a newly started `ningyo:model-inspector`. Do not use an agent that looked at the earlier steps.
-2. The agent records the verdict with `ningyo model:judge`. If it is `revise`, give each thing to fix to the agent for the step to go back to. After the fixes, start again from `ningyo:model-review`.
+2. The agent records the verdict with `ningyo model:judge`. If it is `revise`, sort the things to fix by the step to go back to, and for each of those steps start a new agent with its own [handoff](#handoff), one after another in the order of the steps. After the fixes, start again from `ningyo:model-review`.
 3. If a way to measure a problem can be added before fixing it, add the check or the automated test first.
 
 ## 4. Finish

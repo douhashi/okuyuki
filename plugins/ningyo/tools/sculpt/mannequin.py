@@ -3,11 +3,17 @@
 Mannequin: closes the remaining offsets of the bone positions (a few mm) by stretching and shrinking, and serves as the source from which the bone weights are copied to the surfaces.
 Bare: returns the distance from the surface of the body reference. Used so that the surfaces of the clothes and shoes do not go inside the body.
 BareHand: reads the distance from the surface of the palm, the cross sections of the fingers, the places of the nails and the bone weights from the hand reference.
+
+The distances take the longest of all to calculate, so Bare and BareHand keep them (reuse.py), and calculate them again only when the reference, the arguments or the tools change.
 """
+
+import io
+from pathlib import Path
 
 import numpy as np
 from mesh import adjacency, edges_of, gradient, smoothstep, unit
 from places import ROOT
+from reuse import kept
 from scipy.ndimage import gaussian_filter, map_coordinates
 from scipy.spatial import cKDTree
 from vrm import FINGERS, SIDES, arc
@@ -90,19 +96,29 @@ def distances(v, f, q):
     return near[:, 0] * np.where(side < 0, -1, 1)
 
 
+def measured(shape, own, name, base, more):
+    """What shape.measure calculates from the contents of the reference base, or the kept result of the same calculation. A class that was made from own (Bare or BareHand) may calculate in another way, so its results are not kept."""
+    data = Path(base).read_bytes()
+    make = lambda: shape.measure(np.load(io.BytesIO(data)), *more)
+    constants = {k: v for k, v in vars(own).items() if k.isupper()}
+    return kept(f"{name} ({Path(base).name})", (data, constants, more), make) if type(shape) is own else make()
+
+
 class Bare:
     """The distance from the surface of the body reference (positive outside, m). It is kept as a grid, and the fine bumps of the body are smoothed."""
 
     STEP = 0.005
 
     def __init__(self, base, lo=(-0.36, 0.0, -0.13), hi=(0.36, 1.41, 0.145), soft=1.4):
-        z = np.load(base)
-        v, f = z["vertices"].astype(float), z["triangles"]
         self.lo = np.array(lo)
-        size = np.round((np.array(hi) - lo) / self.STEP).astype(int) + 1
-        s = distances(v, f, lattice_points(self.lo, size, self.STEP)).reshape(size)
+        self.grid = measured(self, Bare, "distances from the body", base, (self.lo, np.array(hi), soft))
+
+    def measure(self, z, lo, hi, soft):
+        v, f = z["vertices"].astype(float), z["triangles"]
+        size = np.round((hi - lo) / self.STEP).astype(int) + 1
+        s = distances(v, f, lattice_points(lo, size, self.STEP)).reshape(size)
         # Small differences between the left and right of the body come from uneven drawing in the design sheets, so average them
-        self.grid = gaussian_filter((s + s[::-1]) / 2, soft)
+        return gaussian_filter((s + s[::-1]) / 2, soft)
 
     def __call__(self, p):
         return map_coordinates(self.grid, ((p - self.lo) / self.STEP).T, order=1, mode="nearest")
@@ -118,7 +134,10 @@ class BareHand:
     START = (0.10, 0.28)  # the section where the palm distance changes to the finger tube (ratio to the finger length)
 
     def __init__(self, base, soft=1.0):
-        z = np.load(base)
+        vars(self).update(measured(self, BareHand, "distances from the hand", base, (soft,)))
+
+    def measure(self, z, soft):
+        """Everything this object holds."""
         self.v, self.w = z["skin/v"].astype(float), z["skin/w"].astype(float)
         self.names = [str(n) for n in z["names"]]
         self.at = dict(zip(self.names, z["joints"]))
@@ -153,6 +172,7 @@ class BareHand:
         wide = gaussian_filter(self.grid, 0.0024 / self.STEP)
         near = cKDTree(self.webs()).query(cells)[0].reshape(size)
         self.grid += (wide - self.grid) * smoothstep(0.011, 0.005, near)
+        return vars(self)
 
     def palm(self, p):
         return map_coordinates(self.grid, ((p - self.lo) / self.STEP).T, order=1, mode="nearest")

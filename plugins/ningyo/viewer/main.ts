@@ -496,8 +496,17 @@ async function changeModel() {
   }
   await changeMotion();
 }
-modelSelect.addEventListener("change", changeModel);
-motionSelect.addEventListener("change", changeMotion);
+let loading = 0;
+/** While something is being loaded, take the mark off the page. tools/shoot.ts waits for the mark to come back before it goes on. */
+async function load(change: () => Promise<void>) {
+  loading += 1;
+  delete document.body.dataset.ready;
+  await change();
+  loading -= 1;
+  if (!loading) document.body.dataset.ready = "true";
+}
+modelSelect.addEventListener("change", () => load(changeModel));
+motionSelect.addEventListener("change", () => load(changeMotion));
 
 const timer = new Timer();
 let blinkStart = 0;
@@ -559,10 +568,11 @@ resize();
 if (files.models.length) {
   const idle = files.motions.findIndex((f) => f.name === "graceful-idle");
   if (idle >= 0) motionSelect.value = String(idle);
-  await changeModel();
-} else
+  await load(changeModel);
+} else {
   fail(
     "There are no models.",
     "Build one with `ningyo model:build <name>`, or get it from where it is kept. Then the VRM in characters/*/dist/ appears in the list.",
   );
-document.body.dataset.ready = "true";
+  document.body.dataset.ready = "true";
+}

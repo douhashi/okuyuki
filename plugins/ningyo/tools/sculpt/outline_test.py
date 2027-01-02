@@ -57,6 +57,24 @@ class Trunk(unittest.TestCase):
     def test_width_is_not_fitted_at_heights_where_the_arms_appear_joined(self):
         self.assertEqual({round(a.at, 6) for a in widths({"torso": {"range": [1.16, 1.23]}})}, {1.16, 1.18})
 
+    def test_widths_measured_by_hand_replace_the_drawn_ones_and_the_depth_is_still_read(self):
+        torso = FIT["torso"]
+        found = [a for a in aims(Figure(), WANT, {"torso": torso | {"widths": [[0.96, 0.3], [1.07, 0.2]]}}) if a.pick == "torso"]
+        self.assertEqual([(a.at, a.sign, a.target, a.weight, a.inside) for a in found if a.axis == 0], [(0.96, 1, 0.15, 20, False), (0.96, -1, -0.15, 20, False), (1.07, 1, 0.1, 20, False), (1.07, -1, -0.1, 20, False)])
+        depth = lambda fit: [a for a in aims(Figure(), WANT, {"torso": fit}) if a.axis == 2]
+        self.assertEqual([a for a in found if a.axis == 2], depth(torso))
+
+    def test_wrong_widths_stop_with_the_reason(self):
+        for fit, reason in (
+            ({"legs": FIT["legs"] | {"widths": [[0.3, 0.1]]}}, "legs.*torso"),
+            ({"torso": FIT["torso"] | {"widths": [[1.08, 0.2]]}}, "1.08.*range"),
+            ({"torso": FIT["torso"] | {"widths": [[0.95, 0.2]]}}, "0.95.*range"),
+            ({"torso": FIT["torso"] | {"widths": [[1.0, 0]]}}, "width 0 "),
+            ({"torso": FIT["torso"] | {"widths": [[1.0, -0.2]]}}, "width -0.2 "),
+        ):
+            with self.subTest(fit=fit), self.assertRaisesRegex(AssertionError, reason):
+                list(aims(Figure(), WANT, fit))
+
 
 class Outside(unittest.TestCase):
     def test_legs_are_measured_outside_the_sections_without_hems_and_shoes(self):

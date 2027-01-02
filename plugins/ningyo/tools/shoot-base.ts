@@ -4,7 +4,7 @@
 // It starts its own viewer and closes it at the end. To use a viewer that is already running, set VIEWER to its URL. SIZE (1900x2000 if not set. The images are smaller, because it is the size of the window) and BG (the background color) are the same as in tools/shoot.ts.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, renameSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { PROJECT } from "./places.ts";
 import { withViewer } from "./viewer.ts";
@@ -30,7 +30,9 @@ const code = await withViewer(async (viewer) => {
     [
       join(import.meta.dirname, "shoot.ts"),
       out,
-      ...views.map((view) => `model=${model};motion=;view=art-${view}`),
+      ...views.map(
+        (view) => `name=${view};model=${model};motion=;view=art-${view}`,
+      ),
     ],
     {
       stdio: "inherit",
@@ -40,8 +42,3 @@ const code = await withViewer(async (viewer) => {
   return (await once(child, "close"))[0];
 });
 if (code !== 0) process.exit(1);
-for (const [i, view] of views.entries()) {
-  const to = join(out, `${view}.png`);
-  renameSync(join(out, `${String(i).padStart(2, "0")}.png`), to);
-  console.log(to);
-}

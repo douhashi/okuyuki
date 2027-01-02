@@ -5,6 +5,7 @@ The vertices stay in the pose of the design sheets (an A-pose with the arms lowe
 
 import json
 import struct
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -104,6 +105,12 @@ def t_pose(sk, tips, clavicle=0.0, palm=0.0, toes=0.0, legs=0.0, level=(1, 0, 0)
     return m
 
 
+def png(image):
+    ok, data = cv2.imencode(".png", image, [cv2.IMWRITE_PNG_COMPRESSION, 9])
+    assert ok
+    return data.tobytes()
+
+
 class Writer:
     """A container to which glTF parts are added."""
 
@@ -140,11 +147,18 @@ class Writer:
         return len(self.g["accessors"]) - 1
 
     def texture(self, name, image):
-        ok, data = cv2.imencode(".png", image, [cv2.IMWRITE_PNG_COMPRESSION, 9])
-        assert ok
-        self.g["images"].append({"name": name, "mimeType": "image/png", "bufferView": self.view(data.tobytes())})
-        self.g["textures"].append({"sampler": 0, "source": len(self.g["images"]) - 1})
-        return len(self.g["textures"]) - 1
+        return self.textures({name: image})[name]
+
+    def textures(self, images):
+        """Add the textures {name: image} and return {name: texture number}. The compression takes long and does not use Python, so the images are compressed side by side."""
+        with ThreadPoolExecutor() as pool:
+            packed = list(pool.map(png, images.values()))
+        ids = {}
+        for name, data in zip(images, packed):
+            self.g["images"].append({"name": name, "mimeType": "image/png", "bufferView": self.view(data)})
+            self.g["textures"].append({"sampler": 0, "source": len(self.g["images"]) - 1})
+            ids[name] = len(self.g["textures"]) - 1
+        return ids
 
     def save(self, path):
         self.g["buffers"] = [{"byteLength": len(self.blob)}]
@@ -199,7 +213,7 @@ def one_eyed(parts, expressions):
 
 
 def export(path, meta, sk, tips, parts, looks, textures, expressions, springs, twists, clavicle=0.0, palm=0.0, toes=0.0, legs=0.0, level=(1, 0, 0), look_at=(9.0, 6.0)):
-    """parts: {node name: [(material name, Mesh, {expression: deltas})]}. a of a Mesh has uv and W (the weights in the order of the bones).
+    """parts: {node name: [(material name, Mesh, {expression: deltas})]}. a of a Mesh has uv and W (the weights in the order of the bones. Bones that were added after the part was made may be missing at the end. Their weight is 0).
 
     meta: name, authors and terms of use (meta in terms.py)
     springs: {"colliders": {group: [(bone, position, radius, end position or None)]}, "chains": [(name, [bones], [settings for each bone], [groups])]}
@@ -223,7 +237,7 @@ def export(path, meta, sk, tips, parts, looks, textures, expressions, springs, t
         m[:3, 3] -= at[n]
         inverse.append(m.T.astype("f4"))
     w.g["skins"] = [{"joints": list(range(len(sk.names))), "inverseBindMatrices": w.accessor(np.stack(inverse).reshape(-1, 16), "MAT4"), "skeleton": 0}]
-    images = {k: w.texture(k, v) for k, v in textures.items()}
+    images = w.textures(textures)
     ids = {}
     for k, look in looks.items():
         ids[k] = material(w, k, look | {t: images[look[t]] for t in ("texture", "line") if t in look})
@@ -234,8 +248,9 @@ def export(path, meta, sk, tips, parts, looks, textures, expressions, springs, t
         for mat, m, moves in items:
             # Faces that are collapsed and invisible, at hair tips or the ends of folds, are not written
             size = np.linalg.norm(np.cross(m.v[m.f[:, 1]] - m.v[m.f[:, 0]], m.v[m.f[:, 2]] - m.v[m.f[:, 0]]), axis=1)
-            order = np.argsort(-m.a["W"], axis=1)[:, :4]
-            weight = np.take_along_axis(m.a["W"], order, 1)
+            full = np.pad(m.a["W"], ((0, 0), (0, len(sk.names) - m.a["W"].shape[1])))
+            order = np.argsort(-full, axis=1)[:, :4]
+            weight = np.take_along_axis(full, order, 1)
             weight = weight / weight.sum(1, keepdims=True)
             weight[weight < 0.004] = 0
             weight = (weight / weight.sum(1, keepdims=True)).astype("f4")

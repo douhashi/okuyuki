@@ -43,7 +43,7 @@ def main(config, body, head, out):
         turn = np.degrees(np.arctan2(view["toward"][0], view["toward"][2]))
         half = drawing.tall * (0.44 if view["across"][0] else 0.15)
         w, h = round(2 * half * scale), round((top + 0.03) * scale)
-        x0, y0 = round(view["middle"]) - round(half / drawing.k), drawing.ground - round(top / drawing.k)
+        x0, y0 = round(view["middle"]) - round(half / drawing.k), round(drawing.ground) - round(top / drawing.k)
         im = np.full((h * HALF, w * HALF, 3), 240, np.uint8)
         rows, cols = (np.arange(n * HALF) + a for n, a in ((h, y0), (w, x0)))
         ok_r, ok_c = (rows >= 0) & (rows < drawing.im.shape[0]), (cols >= 0) & (cols < drawing.im.shape[1])

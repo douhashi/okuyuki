@@ -1,13 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
-import {
-  Line3,
-  MathUtils,
-  Matrix4,
-  type Object3D,
-  Quaternion,
-  Vector3,
-} from "three";
+import { MathUtils, Matrix4, Quaternion, Vector3 } from "three";
 import { describe, expect, test } from "vitest";
 import { PROJECT } from "../places.ts";
 import { timeout } from "../timeout.ts";
@@ -18,8 +11,9 @@ import {
   type Reference,
   shoulderGaps,
 } from "./body.ts";
-import { type Gltf, readGlb } from "./glb.ts";
-import { loadBones, rehearse } from "./rehearse.ts";
+import { clearance } from "./clear.ts";
+import { openness } from "./eyes.ts";
+import { type Gltf, readGlb, unnumbered } from "./glb.ts";
 import { hem, legsOutside } from "./skirt.ts";
 
 const motions = resolve(PROJECT, "motions");
@@ -101,79 +95,6 @@ const WINKS = [
   { name: "blinkLeft", eye: "left", other: "right", side: 1 },
   { name: "blinkRight", eye: "right", other: "left", side: -1 },
 ] as const;
-
-/** Seen from the front, the ratio of the iris vertices that the face surfaces do not hide, for each eye. */
-function openness(
-  { json, accessor }: Pick<ReturnType<typeof readGlb>, "json" | "accessor">,
-  expression?: string,
-) {
-  const face =
-    json.meshes[json.nodes.find((n) => n.name === "Face")?.mesh ?? -1];
-  const bind =
-    expression &&
-    json.extensions.VRMC_vrm.expressions.preset[expression].morphTargetBinds[0];
-  const irises = json.meshes
-    .flatMap((m) => m.primitives)
-    .filter((p) => json.materials[p.material].name === "Eye")
-    .map((p) => accessor(p.attributes.POSITION));
-  const low = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
-  const high = low.map((v) => -v);
-  for (const p of irises)
-    for (let i = 0; i < p.length; i += 3)
-      for (const k of [0, 1]) {
-        low[k] = Math.min(low[k], p[i + k]);
-        high[k] = Math.max(high[k], p[i + k]);
-      }
-  const skin = face.primitives.map((p) => {
-    const points = Float32Array.from(accessor(p.attributes.POSITION));
-    const move = bind && p.targets?.[bind.index].POSITION;
-    if (move !== undefined)
-      accessor(move).forEach((d, i) => {
-        points[i] += d;
-      });
-    // Keep only the triangles in front of the irises. Checking all triangles of the face is slow, because it repeats for every point
-    const index = accessor(p.indices);
-    const near: number[] = [];
-    for (let i = 0; i < index.length; i += 3) {
-      const corners = [index[i], index[i + 1], index[i + 2]];
-      const over = [0, 1].every((k) => {
-        const at = corners.map((c) => points[c * 3 + k]);
-        return Math.max(...at) >= low[k] && Math.min(...at) <= high[k];
-      });
-      if (over) near.push(...corners);
-    }
-    return { points, index: near };
-  });
-  const covered = (x: number, y: number, z: number) =>
-    skin.some(({ points, index }) => {
-      for (let i = 0; i < index.length; i += 3) {
-        const [a, b, c] = [index[i] * 3, index[i + 1] * 3, index[i + 2] * 3];
-        const side = (p: number, q: number) =>
-          (points[q] - points[p]) * (y - points[p + 1]) -
-          (points[q + 1] - points[p + 1]) * (x - points[p]);
-        const [u, v, w] = [side(b, c), side(c, a), side(a, b)];
-        const area = u + v + w;
-        // Count only the triangles that face the front
-        if (
-          area > 0 &&
-          Math.min(u, v, w) >= 0 &&
-          (u * points[a + 2] + v * points[b + 2] + w * points[c + 2]) / area > z
-        )
-          return true;
-      }
-      return false;
-    });
-  const open = { left: 0, right: 0 };
-  const all = { left: 0, right: 0 };
-  for (const p of irises)
-    for (let i = 0; i < p.length; i += 3) {
-      const eye = p[i] > 0 ? "left" : "right";
-      all[eye]++;
-      if (!covered(p[i], p[i + 1], p[i + 2])) open[eye]++;
-    }
-  expect(Math.min(all.left, all.right)).toBeGreaterThan(0);
-  return { left: open.left / all.left, right: open.right / all.right };
-}
 
 /** The width from the left end to the right end at the height y. */
 function span(moved: Float32Array[], y: number) {
@@ -336,7 +257,7 @@ export function checkVrm(
 
     test(`these parts swing: ${springs.join(", ")}`, () => {
       const names = json.extensions.VRMC_springBone.springs.map(
-        (s: { name: string }) => s.name.replace(/\d+$/, ""),
+        (s: { name: string }) => unnumbered(s.name),
       );
       expect(new Set(names)).toEqual(new Set(springs));
     });
@@ -807,55 +728,12 @@ export function checkClear(
         "in every frame of %s, it does not go inside the colliders and is seen in front",
         async (move) => {
           const { json } = readGlb(path);
-          const vrm = await loadBones(json);
-          const { springs, colliders, colliderGroups } =
-            json.extensions.VRMC_springBone;
-          const node = (i: number) =>
-            vrm.scene.getObjectByName(json.nodes[i].name) as Object3D;
-          const chain = springs.find(
-            (s: { name: string }) => s.name === spring,
+          const { frames, worst, front } = await clearance(
+            json,
+            spring,
+            group,
+            resolve(motions, `${move}.vrma`),
           );
-          const touched = chain.colliderGroups
-            .map((i: number) => colliderGroups[i])
-            .find((g: { name: string }) => g.name === group);
-          const shapes = touched.colliders.map((i: number) => {
-            const { sphere, capsule } = colliders[i].shape;
-            const shape = capsule ?? sphere;
-            return {
-              bone: node(colliders[i].node),
-              from: new Vector3().fromArray(shape.offset),
-              to: new Vector3().fromArray(shape.tail ?? shape.offset),
-              radius: shape.radius,
-            };
-          });
-          const tips = chain.joints
-            .slice(1)
-            .map((j: { node: number }) => node(j.node));
-          const tip = new Vector3();
-          const near = new Vector3();
-          const line = new Line3();
-          const chest = vrm.humanoid.getRawBoneNode("upperChest") as Object3D;
-          let frames = 0;
-          let front = Number.POSITIVE_INFINITY;
-          let worst = { depth: Number.NEGATIVE_INFINITY, time: 0, tip: "" };
-          await rehearse(vrm, resolve(motions, `${move}.vrma`), (time) => {
-            frames += 1;
-            vrm.scene.updateMatrixWorld(true);
-            tip.setFromMatrixPosition((tips.at(-1) as Object3D).matrixWorld);
-            front = Math.min(front, chest.worldToLocal(tip).z);
-            for (const { bone, from, to, radius } of shapes) {
-              line.start.copy(from).applyMatrix4(bone.matrixWorld);
-              line.end.copy(to).applyMatrix4(bone.matrixWorld);
-              for (const t of tips) {
-                tip.setFromMatrixPosition(t.matrixWorld);
-                if (line.distanceSq())
-                  line.closestPointToPoint(tip, true, near);
-                else near.copy(line.start);
-                const depth = radius - near.distanceTo(tip);
-                if (depth > worst.depth) worst = { depth, time, tip: t.name };
-              }
-            }
-          });
           if (process.env.REPORT) console.log(name, move, frames, worst, front);
           expect(frames).toBeGreaterThan(60);
           expect(worst.depth).toBeLessThan(DIP);

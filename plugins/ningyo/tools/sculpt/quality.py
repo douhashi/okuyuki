@@ -20,6 +20,7 @@ import places  # noqa: F401 it sets the location of the cache, so import it befo
 import cv2
 import numba
 import numpy as np
+from drawing import filled, through
 
 TYPES = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
 WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
@@ -174,11 +175,14 @@ def lab(im):
 
 
 def outline(a, b, mm):
-    """The distance (mm) between the outlines of two shapes. The mean, and the value at the top 5%."""
+    """The distance (mm) between the outlines of two shapes. The mean, and the value at the top 5%. Both are infinite if either shape has no outline, because then there is no distance to measure."""
+    a, b = contour(a), contour(b)
+    if not (a.any() and b.any()):
+        return np.inf, np.inf
     d = []
     for p, q in ((a, b), (b, a)):
-        far = cv2.distanceTransform((~contour(q)).astype(np.uint8), cv2.DIST_L2, 5)
-        d.append(far[contour(p)])
+        far = cv2.distanceTransform((~q).astype(np.uint8), cv2.DIST_L2, 5)
+        d.append(far[p])
     d = np.concatenate(d) * mm
     return d.mean(), np.percentile(d, 95)
 
@@ -245,61 +249,27 @@ def alone(mask, middle):
     return mask & ~np.isin(label, list(near - {0}))
 
 
-SPECK = 400  # pixels of the turnaround. Smaller pieces and holes are dust or gaps between hair tips
-SAME = 0.8  # the ratio of a closed place that must be open in the opposite view. In the drawings of 4 characters, a real gap has 0.92 and white hair, clothes and shoes have less than 0.5
-
-
-def through(plain, views):
-    """The places inside the outlines of the drawn figures where the background shows, such as between an arm and the body. plain: where the turnaround has a color close to the background.
-
-    White clothes and hair can have exactly the color of the background, so the color cannot tell them apart. But the outline from the opposite direction is the same outline, mirrored. So a place where the figure in the opposite view leaves the background open is not the body in this view either.
-    A place that is closed in both views is told by a point inside it, in open of the settings.
-    """
-    _, label, stats, centers = cv2.connectedComponentsWithStats(plain.astype(np.uint8), connectivity=4)  # 0 is what is not plain
-    outside = {*label[0], *label[-1], *label[:, 0], *label[:, -1]} - {0}
-    told = set()
-    for x, y in (p for v in views.values() for p in v.get("open", [])):
-        assert 0 <= y < plain.shape[0] and 0 <= x < plain.shape[1] and plain[y, x], f"the point {[x, y]} in open of the settings does not have the color of the background"
-        told.add(label[y, x])
-    found, empty = np.isin(label, list(told)), np.isin(label, list(outside | told))
-    middles = np.array([v["middle"] for v in views.values()])
-    pairs = [next((o["middle"] for o in views.values() if np.allclose(o["across"], np.negative(v["across"]))), None) for v in views.values()]
-    for i in {*np.flatnonzero(stats[:, 4] > SPECK)} - outside - told - {0}:
-        x, y, w, h, size = stats[i]
-        view = np.abs(middles - centers[i][0]).argmin()
-        if pairs[view] is None:
-            continue
-        place = label[y : y + h, x : x + w] == i
-        rows, columns = np.nonzero(place)
-        mirrored = np.round(middles[view] + pairs[view] - (columns + x)).astype(int)
-        inside = (mirrored >= 0) & (mirrored < plain.shape[1])
-        if empty[rows[inside] + y, mirrored[inside]].sum() > SAME * size:
-            found[y : y + h, x : x + w] |= place
-    return found
-
-
 def views(glb, art, folder, sheets, made, under):
     """Comparison with the turnaround. With under, compares only what is below the chin."""
     sheet = cv2.imread(str(folder / art["image"]))
     k = art["metres_per_pixel"]
-    ground = art["ground"]
+    ground = art["ground"]  # may be between two rows of pixels
+    foot = round(ground)
     out = {}
     back = np.median(sheet[5:40, 5:200].reshape(-1, 3), 0)
-    tall = (ground - np.flatnonzero((np.abs(sheet.astype(int) - back).sum(2) > 40).sum(1) > 20)[0]) * k  # height including the hair
+    drawn = np.flatnonzero((np.abs(sheet.astype(int) - back).sum(2) > 40).sum(1) > 20)
+    tall = (ground - (drawn[0] if len(drawn) else 0)) * k  # height including the hair. If nothing is drawn, up to the top of the image
     iris = like(art["face"]["iris"])
     seen = through(np.abs(sheet.astype(int) - back).sum(2) <= 40, art["views"])
     for name, v in art["views"].items():
         across, toward = np.array(v["across"], float), np.array(v["toward"], float)
         half, top = tall * (0.40 if across[0] else 0.18), tall + 0.05
-        x0, x1 = round(v["middle"] - half / k), round(v["middle"] + half / k)
-        y0 = round(ground - top / k)
-        design = sheet[y0 : ground + 8, x0:x1]
-        want = (np.abs(design.astype(int) - back).sum(2) > 40).astype(np.uint8)
-        # White clothes are close to the background color, so fill the enclosed places, except those where the background shows
-        shapes, _ = cv2.findContours(want, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-        want = cv2.drawContours(np.zeros_like(want), [c for c in shapes if cv2.contourArea(c) > SPECK], -1, 1, -1).astype(bool) & ~seen[y0 : ground + 8, x0:x1]
-        want = alone(want, round(v["middle"]) - x0)
-        box = ((x0 - v["middle"]) * k, (ground - y0) * k, (x1 - v["middle"]) * k, -8 * k)
+        x0, x1 = max(0, round(v["middle"] - half / k)), round(v["middle"] + half / k)
+        y0 = max(0, round(ground - top / k))
+        design = sheet[y0 : foot + 8, x0:x1]
+        want = np.abs(design.astype(int) - back).sum(2) > 40
+        want = alone(filled(want, seen[y0 : foot + 8, x0:x1]), round(v["middle"]) - x0)
+        box = ((x0 - v["middle"]) * k, (ground - y0) * k, (x1 - v["middle"]) * k, (ground - foot - 8) * k)
         frame, got = paint(glb, across, np.array([0, 1.0, 0]), toward, box, 1 / k, art["skip"], back=back)
         h, w = min(want.shape[0], got.shape[0]), min(want.shape[1], got.shape[1])
         design, want, frame, got = design[:h, :w], want[:h, :w], frame[:h, :w], got[:h, :w]
@@ -318,7 +288,7 @@ def views(glb, art, folder, sheets, made, under):
         out[name] = {"overlap": (a & b).sum() / (a | b).sum(), "outline error (mean mm)": mean, "outline error (95% mm)": far, "color difference (median ΔE)": np.median(de)}
         if made and "face" in v:  # Profile: the areas of skin and iris that are visible and not hidden by hair. The median of the outline and the colors alone does not show when hair covers the face
             low, high = v["face"]
-            row = slice(ground - y0 - round(high / k), ground - y0 - round(low / k))
+            row = slice(foot - y0 - round(high / k), foot - y0 - round(low / k))
             skin = lambda q: (q[row][..., 2].astype(int) - q[row][..., 0] > 14) & (q[row][..., 2] > 200)
             p, q = skin(design), skin(frame)
             # The iris is counted only around the eye landmarks, because hair or clothes may have the same color as the iris. The shadow of the bangs also looks the same color, so places near the nose tip (hair tips that hang in front of the forehead) are left out
@@ -535,10 +505,11 @@ def main(model, config, result, picture=None, part=None):
 
     walk(report, [])
     bad = judge(flat, limits("design", art))
-    Path(result).write_text(json.dumps({k: round(v[0] if isinstance(v, tuple) else v, 5) for k, v in flat.items()}, ensure_ascii=False, indent=1) + "\n")
     if picture:
         wide = max(s.shape[1] for s in sheets)
         cv2.imwrite(picture, np.vstack([cv2.copyMakeBorder(s, 0, 12, 0, wide - s.shape[1], cv2.BORDER_CONSTANT, value=(255, 255, 255)) for s in sheets]))
+    # Last, so that the file shows that the comparison was finished, also when a value is outside its limit (step.py)
+    Path(result).write_text(json.dumps({k: round(v[0] if isinstance(v, tuple) else v, 5) for k, v in flat.items()}, ensure_ascii=False, indent=1) + "\n")
     return bad
 
 

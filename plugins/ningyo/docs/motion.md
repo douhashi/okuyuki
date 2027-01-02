@@ -112,6 +112,7 @@ Play the shared motion on the model. If how the character stands, the speed, the
 
 - Write it in `characters/<name>/clips.ts` of the character that uses it. Import the parts from `@ningyo/motion/`. The standing pose with the hands close together is defined in `@ningyo/motion/gentle.ts`.
 - Name the `id` after a feature of the pose (`side-fist`). Do not use the name of a model or a character.
+- Before you write the key poses, decide the pose at the peak from the drawing and write it in `peak` ("Peak pose" below).
 - Do not change the shared motions.
 
 ### Decision record
@@ -122,10 +123,18 @@ Record the decision for each role in `characters/<model name>/motions-review.jso
 {
   "manner": { "rise": [0.3, 0.9], "tilt": [0, 1.5] },
   "roles": {
-    "Greeting": { "use": "custom", "why": "reason", "manner": { "rise": [0.3, 0.65] } },
+    "Greeting": { "use": "shared", "why": "reason" },
     "Bashful": {
       "use": "custom",
       "why": "reason",
+      "manner": { "rise": [0.3, 0.65] },
+      "peak": {
+        "from": "gestures.png, frame 4: the right elbow is low and a little open, and the fingers are at the neck",
+        "time": [1.15, 2.4],
+        "left": { "lift": [5, 25], "spread": [0, 20] },
+        "right": { "lift": [25, 50], "spread": [5, 30] },
+        "reach": [{ "hand": "right", "to": "neck", "range": [100, 150] }]
+      },
       "touch": [
         {
           "hand": "Hand:right@Index|Middle",
@@ -146,6 +155,7 @@ Record the decision for each role in `characters/<model name>/motions-review.jso
 | `roles` | Every role in `motions.json`. `use` is `shared` or `custom`, and `why` is which part of the character profile it fits or does not fit |
 | `manner` | The ranges (lowest and highest) that every custom motion must stay in. They are Behavior turned into numbers. The names and units of the measured values are defined in `tools/motion/manner.ts` |
 | `manner` inside `roles` | Ranges changed only for that role. Only the values written there are replaced |
+| `peak` inside `roles` | The pose at the peak, decided from the drawing. Every custom motion needs it, including the idle motion. The items are in "Peak pose" below |
 | `touch` inside `roles` | Where a hand stops while touching. `hand` and `on` are the surfaces that touch (`material:side@bone`), `time` is how long they touch (seconds), `gap` is the distance they may be apart, and `sink` is the depth they may sink (mm). When the hand goes around something, write in `past` the least amount (mm) it must go past the center line of the bone |
 
 `review.ts` fails the step if any of the following is not met. It compares the table with the record even when there is no VRM.
@@ -154,9 +164,41 @@ Record the decision for each role in `characters/<model name>/motions-review.jso
 - Every role has a decision and a reason, and `shared` or `custom` matches the actual motion.
 - All motions, including the shared ones, stay in the "Allowed ranges" above with the bones of this model (using the wider limits for playing on a model with different proportions).
 - At the places written in `touch`, the distance between the surfaces, the sinking and the amount past the center line stay within their limits for the whole time of contact (measured every 0.2 seconds; needs a VRM).
+- Custom motions have a `peak`, and the pose stays within its ranges for the whole time of the peak.
 - Custom motions are within the ranges of the character, and the directions of the head, chest and both arms differ by 20 degrees or more on average from the motions of other characters in the same role.
 
 The 20 degrees was set slightly below the closest pair (thinking motions, 25 degrees) of the 7 pairs that looked like different people when their images were put side by side. **Even when the numbers pass, decide by the images side by side.**
+
+### Peak pose
+
+`peak` keeps the pose of the drawing while you fix other things, such as poke-through. **Decide the ranges from the drawing before you make the motion. Do not fit them to the values of the motion you have now.** If a value is outside its range, fix the motion, not the range. Change a range only when you read the drawing wrong, and write in `from` what you read.
+
+| Item | Meaning |
+|---|---|
+| `from` | The drawing and the frame, and what you read there. For a role that is not drawn, the sentence of the character profile that decides the pose |
+| `time` | From when to when the pose is held (seconds). Write the whole time it is held. Every frame in it is checked |
+| `left`, `right` | The direction of each upper arm (degrees), measured in the direction of the chest. Write both arms, also the one that does nothing |
+| `lift` inside them | The height of the elbow. 0 is straight down, and 90 is level with the shoulder |
+| `spread` inside them | How far the elbow opens to the outside. 0 is straight below or in front of the shoulder, 90 is straight out to the side, and a negative value is toward the center of the body |
+| `reach` | The distance (mm) from the bone of a hand (`hand`: `left` or `right`, measured at the wrist) to another bone (`to`, such as `head`, `neck` or `leftHand`). Write every hand that touches something or comes near it. Every hand in `touch` must be here too. Use `[]` only when no hand does |
+
+Read the values from the drawing like this.
+
+1. Mark the shoulder, the elbow and the wrist of each arm. Take the length of the upper arm from the turnaround, at the same scale, because in the gesture samples an arm that points to the front looks shorter.
+2. Measure how far the elbow is below the shoulder, along the direction of the chest. That drop ÷ the length of the upper arm = cos(`lift`). If the elbow is above the shoulder, the drop is negative.
+3. Measure how far the elbow is to the outside of the shoulder. That offset ÷ the length of the upper arm = sin(`spread`). Toward the center of the body, the offset is negative.
+4. Measure the distance from the wrist to the place of the other bone, and turn it into mm with the height of the head: distance in the drawing ÷ head height in the drawing × head height of the model. The `head` bone is at the base of the skull, not in the middle of the face. A drawing does not show the depth, so add it from how far the hand is in front of the bone.
+5. Make each range only as wide as the error of reading the drawing.
+
+`review.ts` prints, for each range, the value closest to its ends or farthest outside it, with the time.
+
+### When the peak pokes through
+
+When something pokes through at the peak, fix it in this order. Do not give up the pose first.
+
+1. **Fix the clothes.** Look at the weights, the shape and what the cloth collides with. The agent that makes the motion does not fix them. It stops and returns a handoff that names the step to go back to: `weights` for the weights and the swinging parts, `clothes` for the shape.
+2. **Move the pose inside its ranges**, if it still pokes through.
+3. **Keep the pose**, if both are not possible. Do not widen the ranges of `peak`. If what is left is over the limits, write it in `kept` of `checkStrain` with the reason (see [Visible poke-through](pipeline.md#visible-poke-through)), and in `journal.md`. Small poke-through under the limits may stay: do not bend the pose to remove it.
 
 ## Motion set
 

@@ -1,13 +1,16 @@
 // Captures the body, the face and all expressions of a model from many directions, and arranges them in 3 images. Use it so that flaws at the sides and the back are not missed by looking only at the front.
 // Usage: ningyo run tools/shoot-around.ts <output folder> <model name>
 // The output is <output folder>/{body,face,expressions}.png. In body, row 1 is 8 horizontal directions, and row 2 is the same 8 directions, alternating between 30 degrees looking down and 20 degrees looking up.
+// The single images are <output folder>/{body,face,expressions}/<row>/<column from 00>.png. Like tools/shoot.ts, it names the images that are changed, new or the same as the files that were there, also for the 3 images.
 // In face, row 1 goes up to 90 degrees left and right, and row 2 looks down, looks up and is near the top. expressions has pairs of rows, with the front above and 40 degrees to the side below (accessories are taken off). The order is neutral, happy, relaxed, sad, angry, surprised, blink,
 // and in the next pair blinkLeft, blinkRight, aa, ih, ou, ee, oh.
 // It starts its own viewer and closes it at the end. To use a viewer that is already running, set VIEWER to its URL. SIZE, SCALE and BG (the background color) are the same as in tools/shoot.ts.
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { save } from "./captured.ts";
 import { readGlb } from "./model/glb.ts";
 import { PROJECT } from "./places.ts";
 import { withViewer } from "./viewer.ts";
@@ -99,12 +102,21 @@ await withViewer(async (viewer) => {
   // Drawing gets stuck if too many Chromes are open, so use at most 4
   await Promise.all(Array.from({ length: 4 }, worker));
 });
-for (const [name, rows] of Object.entries(sheets)) {
-  const { stdout } = await run("uv", [
-    "run",
-    join(import.meta.dirname, "contact_sheet.py"),
-    join(out, `${name}.png`),
-    ...rows.map((_, i) => join(out, name, `${i + 1}`)),
-  ]);
-  process.stdout.write(stdout);
+// Arrange them outside the output folder, so that they can be compared with the images that were there
+const draft = mkdtempSync(join(tmpdir(), "ningyo-around-"));
+try {
+  const images = new Map<string, Buffer>();
+  for (const [name, rows] of Object.entries(sheets)) {
+    const sheet = join(draft, `${name}.png`);
+    await run("uv", [
+      "run",
+      join(import.meta.dirname, "contact_sheet.py"),
+      sheet,
+      ...rows.map((_, i) => join(out, name, `${i + 1}`)),
+    ]);
+    images.set(`${name}.png`, readFileSync(sheet));
+  }
+  console.log(save(out, images));
+} finally {
+  rmSync(draft, { recursive: true });
 }

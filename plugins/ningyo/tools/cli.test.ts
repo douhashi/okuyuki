@@ -210,6 +210,7 @@ describe("how commands are received", () => {
     [["model:build"], "Usage: ningyo model:build <name>"],
     [["model:build", "a", "b"], "Usage: ningyo model:build <name>"],
     [["model:build", "nobody"], "characters/nobody/ does not exist"],
+    [["model:build", "a", "--fresh", "b"], "Usage: ningyo model:build <name>"],
     [
       ["run", "tools/none.py"],
       "the script to run does not exist: tools/none.py",
@@ -218,6 +219,32 @@ describe("how commands are received", () => {
     const { code, out } = await tools.run(args, { cwd: ready });
     expect(code).toBe(1);
     expect(out).toContain(said);
+  });
+
+  test("model:build --fresh gives each build its own number, and without it there is none", async () => {
+    write("ready/characters/mina/build/build.py", "");
+    const PATH = without("uv-real");
+    rmSync(join(PATH, "uv"));
+    writeFileSync(
+      join(PATH, "uv"),
+      '#!/bin/sh\necho "number=$NINGYO_FRESH; $*"\n',
+      { mode: 0o755 },
+    );
+    const builds = [["--fresh"], ["--fresh"], []].map(async (more) => {
+      const { code, out } = await tools.run(["model:build", "mina", ...more], {
+        cwd: ready,
+        PATH,
+        NINGYO_FRESH: "left over",
+      });
+      expect(code, out).toBe(0);
+      expect(out).toMatch(/; run .+build\.py .+mina\.vrm$/m);
+      return out.match(/number=(.*);/)?.[1];
+    });
+    const numbers = await Promise.all(builds);
+    expect(numbers[0]).toMatch(/^[\w-]{30,}$/);
+    expect(numbers[1]).toMatch(/^[\w-]{30,}$/);
+    expect(numbers[1]).not.toBe(numbers[0]);
+    expect(numbers[2]).toBe("");
   });
 
   test("the list has the commands and their arguments", async () => {

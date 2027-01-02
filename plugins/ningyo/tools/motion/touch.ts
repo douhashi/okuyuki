@@ -1,14 +1,9 @@
 // For motions that touch something, measures whether the surfaces of the hand and the other part come apart or go into each other. Used by review.ts. The places that touch are written in `touch` of motions-review.json.
 import type { VRMHumanBoneName } from "@pixiv/three-vrm";
 import { type Quaternion, Triangle, Vector3 } from "three";
+import { crossings, facesOf } from "../model/crossings.ts";
 import { duration } from "../model/rehearse.ts";
-import {
-  meet,
-  type Surface,
-  sink,
-  strained,
-  triangles,
-} from "../model/strain.ts";
+import { type Surface, sink, strained, triangles } from "../model/strain.ts";
 import { frames, readMotion } from "./inspect.ts";
 import type { Rest } from "./rig.ts";
 
@@ -32,7 +27,7 @@ const STEP = 0.2;
 
 /** The shortest distance between two surfaces (m). 0 if they intersect. */
 export function distance(a: Float32Array, b: Float32Array) {
-  if (meet(a, b).length) return 0;
+  if (crossings(facesOf(a), facesOf(b)).length) return 0;
   let best = Number.POSITIVE_INFINITY;
   const p = new Vector3();
   const on = new Vector3();

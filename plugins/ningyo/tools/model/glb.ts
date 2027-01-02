@@ -20,7 +20,11 @@ export interface Gltf {
       targets?: Record<string, number>[];
     }[];
   }[];
-  materials: { name: string }[];
+  materials: {
+    name: string;
+    doubleSided?: boolean;
+    alphaMode?: "OPAQUE" | "MASK" | "BLEND";
+  }[];
   skins: { joints: number[]; inverseBindMatrices: number }[];
   accessors: {
     bufferView?: number;
@@ -46,6 +50,9 @@ export interface Gltf {
   // biome-ignore lint/suspicious/noExplicitAny: the contents differ for each extension, and are checked where they are used
   extensions: Record<string, any>;
 }
+
+/** The name of a swinging part, from the name of one of its springs: without the number at the end. */
+export const unnumbered = (spring: string) => spring.replace(/\d+$/, "");
 
 const ARRAYS = {
   5121: Uint8Array,

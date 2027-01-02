@@ -41,7 +41,7 @@ def vertex_normals(v, f):
 
 def merge(meshes):
     v, f, n, at = [], [], [], 0
-    keys = set.intersection(*(set(m.a) for m in meshes))
+    keys = [k for k in meshes[0].a if all(k in m.a for m in meshes)]
     for m in meshes:
         v.append(m.v)
         f.append(m.f + at)

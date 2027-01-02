@@ -26,7 +26,7 @@ There is no reference for hair. Check only the head reference, which is the base
 
 1. Work in this order: the table of the hair surface → the side and back surface → the bangs and the strands beside the face.
 2. Start every strand at the parting and let it flow to the tip. For long spiral curls and for braids, follow [Long curls](../../docs/sculpting.md#long-curls) and [Braids](../../docs/sculpting.md#braids).
-3. After every `ningyo model:build $ARGUMENTS`, capture with `ningyo model:look $ARGUMENTS`. Because there is no reference, capture more often.
+3. After every `ningyo model:build $ARGUMENTS`, capture with `ningyo model:look $ARGUMENTS`. Because there is no reference, capture more often, and open only the single images that are `changed` or `new` and show the strands you are fixing.
 
 ## 4. Verify
 

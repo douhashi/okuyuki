@@ -23,10 +23,11 @@ Run the things you use every day as `ningyo <command>`. It is written the same w
 | `ningyo viewer` | Opens the viewer (http://127.0.0.1:5181/ ) |
 | `ningyo model:start <name> <display name>` | Starts a new character from the neutral template |
 | `ningyo model:reference <name>` | Makes the character references (body, head, expressions) from the shared references and the design sheets, writes them to reference/, and measures the result |
-| `ningyo model:build <name>` | Builds the VRM of the character again in code |
+| `ningyo model:build <name> [--fresh]` | Builds the VRM of the character in code. Parts that did not change since the last build are reused, and each part is listed as `reused` or `rebuilt`. `--fresh` rebuilds everything ([how it decides](pipeline.md#reusing-the-parts-that-did-not-change)) |
 | `ningyo model:check <name> [area...]` | Compares the VRM with the references and design sheets from many directions, and writes numbers and images to `.tmp/<name>-check/` |
 | `ningyo model:ready <name> <step>` | Before a step, checks that the materials, the references and the earlier steps are ready |
 | `ningyo model:pass <name> <step>` | Runs the checks of a step, and records it if they pass |
+| `ningyo model:pass-all <name>` | Passes every step in order with one rebuilt VRM, and stops at the first one that fails |
 | `ningyo model:judge <name> <verdict> <note>` | Records the verdict of the visual review from many directions, for a VRM that went through the final check |
 | `ningyo model:status <name>` | Lists for each step whether it is passed, needs a re-check, or is not done. Once `final` has passed, also lists the steps that were last checked with an older VRM |
 | `ningyo model:recheck <name>` | When the tools version has changed, rebuilds the VRM. If it is the same, only records the version |
@@ -38,9 +39,21 @@ Run the things you use every day as `ningyo <command>`. It is written the same w
 
 These need the viewer. `shoot-around.ts`, `shoot-base.ts` and `shoot-motions.ts` start and stop it themselves. For the others, start `ningyo viewer` first.
 
+`ningyo model:look` and the `tools/shoot*.ts` tools print one line for each folder, and name the images in it compared with the files that were there before:
+
+```
+.tmp/<name>-look/face/1: changed 02.png; new 06.png; same 00.png, 01.png
+```
+
+- `changed` and `new` images are written. `same` means that every byte is the same, so the file is left as it is. Which images to open is in [Which images to open](pipeline.md#which-images-to-open).
+- The single images of `ningyo model:look` are in `<body, face or expressions>/<row>/<column from 00>.png`. The rows and columns are those of the arranged image.
+- If a capture stops with an error, some folders may already have been written without being named. Do not trust `same` in the next capture, and open every image you need.
+- When captures run side by side, give each one its own output folder. In a shared folder, one overwrites the images that the other compares with.
+- The comparison images (`ningyo model:check` and similar) are not named this way. You see whether they changed only by opening them.
+
 | Tool | When to use it |
 |---|---|
-| `tools/shoot.ts` | Captures with a chosen pose, time, direction, expression and framing. With `pick`, it writes out the surfaces and materials that overlap at one point of the image. The environment variable `BG=#101014` changes the background color |
+| `tools/shoot.ts` | Captures with a chosen pose, time, direction, expression and framing. `name=` gives an image a file name instead of a number. With `pick`, it writes out the surfaces and materials that overlap at one point of the image. The environment variable `BG=#101014` changes the background color |
 | `tools/shoot-around.ts` | Captures the body, the face and all expressions from many directions, and arranges them in 3 images (called by `ningyo model:look`). `BG` changes the background color |
 | `tools/shoot-base.ts` | Captures the neutral model in the pose of the turnaround from 4 directions, as [base images](character-design.md#base-images) for drawing the design sheets |
 | `tools/shoot-motions.ts` | Captures 3 images of every motion in `motions/`, to see whether the shape breaks during a motion. Choose the times, directions and zoom with `PARTS`, `TURNS` and `ORBIT`. Capture trial motions with `MOTIONS=.tmp/motions` (no other location can be captured) |
@@ -54,10 +67,12 @@ These need the viewer. `shoot-around.ts`, `shoot-base.ts` and `shoot-motions.ts`
 | Tool | When to use it |
 |---|---|
 | `tools/model/without.py` | Makes a copy of a VRM without the surfaces of the body parts you name. Use it to see places hidden by hair or clothes |
-| `tools/model/strain.ts` | On a VRM with a motion applied, prints numbers for: poke-through and sinking depth for each pair of materials, sharp folds in the cloth, holes that show the background at the crotch and similar places, and pieces that look separated because hair hides the middle (the temples of glasses). Use it to find which motion breaks, and at what second |
-| `tools/model/check-strain.ts` | A check that measures poke-through, folds and holes in the motions of the model's motion set and in extreme poses. Call it from the character's test, and pass the highest allowed values |
+| `tools/model/strain.ts` | On a VRM with a motion applied, prints numbers for: crossing triangles (also the hidden ones) and sinking depth for each pair of materials, sharp folds in the cloth, holes that show the background at the crotch and similar places, and pieces that look separated because hair hides the middle (the temples of glasses). Use it to find which motion breaks, and at what second |
+| `tools/model/check-strain.ts` | A check that measures the visible poke-through in the motions of the model's motion set, and folds, holes and sinking in those motions and in extreme poses. Call it from the character's test, and pass what [Visible poke-through](pipeline.md#visible-poke-through) lists |
+| `tools/model/visible.ts` | On a VRM with a motion applied, prints how much of a poke-through can be seen from outside (mm), every 0.1 seconds, with the direction and the place. The check above uses it. Use it to find the second and the direction to capture |
 | `tools/model/strain-worker.ts` | The part that the check above runs in a separate thread for each motion. Not used by hand |
 | `tools/model/diff-vrm.ts` | Checks that what the consuming app relies on, such as the names of bones and expressions, is the same as in the previous version. When you change shared code, checks that the surfaces of other bodies do not change |
+| `tools/model/swing.ts` | Compares the record of which parts swing with the springs and colliders of the VRM. `model:pass` of `weights` and `final` runs it |
 
 The check (`tools/model/check-vrm.ts`) is called by `ningyo test`. With `REPORT=1 ningyo test characters --disable-console-intercept`, the measured values are printed too, not only pass or fail.
 If the values of checks that passed are not printed, add `--reporter=default`.
@@ -73,7 +88,7 @@ Make new models with these. The process is in [`pipeline.md`](pipeline.md), and 
 | `tools/sculpt/measure.py` | Measures the turnaround at each height, and prints the ranges of the outline and skin as a table. Use it to decide the cross-section tables and bone positions |
 | `tools/sculpt/grid.py` | Enlarges an image and draws a pixel grid over it. Use it to read the lines of the eyes, eyebrows and mouth. Also places the expression samples on the coordinates of the face design sheet |
 | `tools/sculpt/gnm_reference.py` | Makes the human body reference (`reference/gnm/`) again from the published GNM Body |
-| `tools/sculpt/step.py` | Before a step, checks the materials, the references and the earlier steps, and whether the design sheets meet the requirements. After the work, decides whether the step passes and records it. When the tools version has changed, rebuilds the VRM and compares the numbers with the kept one (the comparison and the tolerances are in `tools/sculpt/same.py`) |
+| `tools/sculpt/step.py` | Before a step, checks the materials, the references and the earlier steps, and whether the design sheets meet the requirements. After the work, decides whether the step passes and records it. When the tools version has changed, rebuilds the VRM and compares the numbers with the kept one (the comparison and the tolerances are in `tools/sculpt/same.py`). `tools/sculpt/checks.py` runs its checks and decides which results can be [used again](pipeline.md#reused-checks) |
 | `tools/sculpt/head.py` | Cuts the shared head and expression reference (`reference/vroid/head.glb`) out of Vita again |
 | `tools/sculpt/hand.py` | Cuts the shared hand reference (`reference/vroid/hand.glb`) out of Vita again |
 | `tools/sculpt/hand_fit.py` | Makes the hand reference of the character: sets the shared hand reference to the direction of the arm and a size that suits the body |
@@ -92,7 +107,7 @@ Make new models with these. The process is in [`pipeline.md`](pipeline.md), and 
 | `tools/motion/build.ts` | Exports the motions (shared ones from `tools/motion/clips.ts`, custom ones from `characters/<name>/clips.ts`) as VRMA, with the bone lengths of the body chosen for each motion, and prints the measured values. Reports motions where the wrist does not reach the written position. If you pass motion ids, exports only those |
 | `tools/motion/extremes.ts` | Exports as VRMA extreme poses that the shared motions do not have, such as raised arms, crossed arms and squatting. Capture them with `MOTIONS` to see flaws in the weights |
 | `tools/motion/inspect.ts` | Inspects a VRMA motion with numbers: the loop joint, speed, foot sliding, joint bending, and sinking into the body |
-| `tools/motion/review.ts` | Checks the motions that a model uses and decides whether they pass. Looks at the table in the profile, the record of the shared or custom decision, gaps and sinking where the hands touch, the range of the character's behavior, and the difference from the motions of other characters |
+| `tools/motion/review.ts` | Checks the motions that a model uses and decides whether they pass. Looks at the table in the profile, the record of the shared or custom decision, gaps and sinking where the hands touch, the range of the character's behavior, the pose at the peak of custom motions, and the difference from the motions of other characters |
 
 ## Automated tests
 
@@ -149,7 +164,7 @@ The tools and the shared references are outside the project, in a read-only plac
 - The project side (`build/build.py`, `vitest.config.ts`) reads `NINGYO_ROOT` to find the tools. So do not run these files directly with `uv run` or similar. Run them through the `ningyo` command. A running tool knows its own location from the location of its file.
 - Inside the tools, read the locations from `tools/places.ts` and `tools/sculpt/places.py`. Do not decide the project from the location of your own file.
 - Paths passed as arguments are relative to the current folder.
-- Do not write into the tools folder. Caches (numba, vite) go in `.tmp/cache/` of the project. Python tools set `sys.dont_write_bytecode` at the top. For scripts that import the tools, the `ningyo` command also passes `PYTHONDONTWRITEBYTECODE`.
+- Do not write into the tools folder. Caches (numba, vite, the [parts of a model](pipeline.md#reusing-the-parts-that-did-not-change), the [reused checks](pipeline.md#reused-checks)) go in `.tmp/cache/` of the project. You can delete that folder at any time. Python tools set `sys.dont_write_bytecode` at the top. For scripts that import the tools, the `ningyo` command also passes `PYTHONDONTWRITEBYTECODE`.
 - Character tests and custom motions (`clips.ts`) import the tools like `@ningyo/model/check-vrm.ts`. `@ningyo/` points to `tools/` in the tools folder. The type check configuration cannot read environment variables, so `tools/typecheck.ts` makes a configuration with the location of the tools on the spot.
 - The tools folder needs no `node_modules`. The libraries that the tools import are found in the `node_modules` of the project. In node, `tools/resolve.ts`, which the `ningyo` command passes in `NODE_OPTIONS`, resolves them. In the viewer, `viewer/vite.config.ts` does.
 - In a character started from the template, `build/skeleton.py` reads the shared references from `ROOT` of `places.py`. Only in bodies made before the template existed does `build/skeleton.py` point to the hand reference as `reference/` of its own repository. This is because the content of that file is included in the record of the `reference` step, so changing it would mean making the references again. The reading side (`common` in `tools/sculpt/places.py`) replaces it with the same file in the tools folder.

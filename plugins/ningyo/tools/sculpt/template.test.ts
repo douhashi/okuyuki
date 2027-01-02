@@ -173,7 +173,9 @@ art["accessories"] = {"AccessoryPin": {"image": "../design/accessory-pin.png", "
     "front": view | {"box": [100, 300, 700, 650]},
     "textured side": view | {"box": [405, 300, 700, 650], "only": ["PinPlate"]},
 }}}
-art["views"]["back"]["middle"] += 0.5  # a center column may also be between two pixels
+# A center column and the row of the feet may also be between two pixels
+art["views"]["back"]["middle"] += 0.5
+art["ground"] += 0.5
 (at / "build/art.json").write_text(json.dumps(art, ensure_ascii=False))
 `;
 
@@ -307,10 +309,6 @@ const motions = {
 };
 
 describe("a character started from the template", () => {
-  let probed: Awaited<ReturnType<typeof run>>;
-  /** What the probe measured. Lines from uv about what it installed are mixed in. */
-  const measured = () =>
-    JSON.parse(probed.out.split("\n").find((l) => l.startsWith("{")) ?? "{}");
   beforeAll(async () => {
     for (const name of ["mise", "pnpm", "python3", "python"]) {
       const { code } = await tools.exec("sh", ["-c", `command -v ${name}`]);
@@ -322,13 +320,7 @@ describe("a character started from the template", () => {
     write("characters/vrm-meta.json", terms);
     await task("model:start", NAME, TITLE);
     // These do not wait for each other
-    write(".tmp/probe.py", PROBE);
-    const probe = ["run", ".tmp/probe.py", `characters/${NAME}`, MOVES];
-    [probed] = await Promise.all([
-      run(probe),
-      task("model:build", NAME),
-      task("motions:build"),
-    ]);
+    await Promise.all([task("model:build", NAME), task("motions:build")]);
   }, timeout);
   afterAll(() => {
     // Look at this after all the tests below have finished
@@ -347,67 +339,6 @@ describe("a character started from the template", () => {
       name: TITLE,
       version: "0.1.0",
       ...terms,
-    });
-  });
-
-  test("the shapes are decided so that rounding error of the CPU, left and right, eyelids and elbows cause no flaws", () => {
-    const { code, out } = probed;
-    expect(code, out).toBe(0);
-    const got = measured();
-    expect(got.range).toBeLessThan(1e-6);
-    expect(got.rounding).toBeLessThan(1e-6);
-    expect(got.eyelid).toBe(0);
-    expect(got.forehead).toBe(1);
-    for (const side of ["left", "right"])
-      expect(got.sleeve[side], side).toBeLessThan(1e-6);
-  });
-
-  test.each(["template", "reference"])(
-    "with the iris 1 mm in front of its place in the %s, the closed eyelids stay in front of it",
-    (place) => {
-      const gaps: Record<string, number> = measured().eyelids[place];
-      expect(Object.keys(gaps).sort()).toEqual([
-        "blink / left",
-        "blink / right",
-        "blinkLeft / left",
-        "blinkRight / right",
-        "happy / left",
-        "happy / right",
-      ]);
-      for (const [eye, gap] of Object.entries(gaps))
-        expect(gap, eye).toBeGreaterThan(0);
-    },
-  );
-
-  test("the export splits the blink into left and right, and does not change the modeled expressions", () => {
-    const { json, accessor } = readGlb(vrm);
-    const { preset } = json.extensions.VRMC_vrm.expressions;
-    const node = json.nodes.findIndex((n) => n.name === "Face");
-    const skin = json.meshes[json.nodes[node].mesh as number].primitives.find(
-      (p) => json.materials[p.material].name === "Face",
-    );
-    const names: string[] = measured().moves;
-    expect(Object.keys(preset)).toEqual([
-      ...names,
-      "blinkLeft",
-      "blinkRight",
-      "neutral",
-    ]);
-    const made = new Float32Array(
-      new Uint8Array(readFileSync(join(project, MOVES))).buffer,
-    );
-    const size = made.length / names.length;
-    names.forEach((name, k) => {
-      const bind = preset[name].morphTargetBinds.find(
-        (b: { node: number }) => b.node === node,
-      );
-      const got = accessor(skin?.targets?.[bind.index].POSITION as number);
-      expect(got.length).toBe(size);
-      let gap = 0;
-      got.forEach((d, i) => {
-        gap = Math.max(gap, Math.abs(d - made[k * size + i]));
-      });
-      expect(gap, name).toBeLessThanOrEqual(1e-6);
     });
   });
 
@@ -464,6 +395,42 @@ checkVrm("other", ${JSON.stringify(vrm)}, ["back"], { skirt: "Hem" });
     } finally {
       rmSync(join(project, other), { recursive: true });
     }
+  });
+
+  // Before the base images are captured, because every part is made again when a file in design/ changes
+  test("after the color of the hair changes, only the hair is rebuilt, and with the old color the VRM is the same file again", {
+    timeout,
+  }, async () => {
+    const hair = join(at, "build/hair.py");
+    const code = readFileSync(hair, "utf8");
+    const first = readFileSync(vrm);
+    const parts = async () => {
+      const out = await task("model:build", NAME);
+      const said = out.matchAll(/^(\w+): (reused|rebuilt)$/gm);
+      return Object.fromEntries([...said].map(([, name, how]) => [name, how]));
+    };
+    try {
+      const other = code.replace(
+        /^COLOR, DARK = .*$/m,
+        "COLOR, DARK = (90, 60, 40), (60, 40, 30)",
+      );
+      expect(other).not.toBe(code);
+      writeFileSync(hair, other);
+      expect(await parts()).toEqual({
+        Face: "reused",
+        Hair: "rebuilt",
+        BodyMesh: "reused",
+      });
+      expect(readFileSync(vrm).equals(first)).toBe(false);
+    } finally {
+      writeFileSync(hair, code);
+    }
+    expect(await parts()).toEqual({
+      Face: "reused",
+      Hair: "reused",
+      BodyMesh: "reused",
+    });
+    expect(readFileSync(vrm).equals(first)).toBe(true);
   });
 
   // Skipped only on a developer's machine without Chrome. In CI it always runs
@@ -567,6 +534,83 @@ checkVrm("other", ${JSON.stringify(vrm)}, ["back"], { skirt: "Hem" });
     expect(code, out).toBe(0);
   });
 
+  // Uses all of the CPU, like the export. So it is a separate task, and CI runs it on another machine
+  describe("probes the modeling code", () => {
+    /** What the probe measured. */
+    let measured: ReturnType<typeof JSON.parse>;
+    beforeAll(async () => {
+      write(".tmp/probe.py", PROBE);
+      const out = await task(
+        "run",
+        ".tmp/probe.py",
+        `characters/${NAME}`,
+        MOVES,
+      );
+      // Lines from uv about what it installed are mixed in
+      measured = JSON.parse(
+        out.split("\n").find((l) => l.startsWith("{")) ?? "",
+      );
+    }, timeout);
+
+    test("the shapes are decided so that rounding error of the CPU, left and right, eyelids and elbows cause no flaws", () => {
+      expect(measured.range).toBeLessThan(1e-6);
+      expect(measured.rounding).toBeLessThan(1e-6);
+      expect(measured.eyelid).toBe(0);
+      expect(measured.forehead).toBe(1);
+      for (const side of ["left", "right"])
+        expect(measured.sleeve[side], side).toBeLessThan(1e-6);
+    });
+
+    test.each(["template", "reference"])(
+      "with the iris 1 mm in front of its place in the %s, the closed eyelids stay in front of it",
+      (place) => {
+        const gaps: Record<string, number> = measured.eyelids[place];
+        expect(Object.keys(gaps).sort()).toEqual([
+          "blink / left",
+          "blink / right",
+          "blinkLeft / left",
+          "blinkRight / right",
+          "happy / left",
+          "happy / right",
+        ]);
+        for (const [eye, gap] of Object.entries(gaps))
+          expect(gap, eye).toBeGreaterThan(0);
+      },
+    );
+
+    test("the export splits the blink into left and right, and does not change the modeled expressions", () => {
+      const { json, accessor } = readGlb(vrm);
+      const { preset } = json.extensions.VRMC_vrm.expressions;
+      const node = json.nodes.findIndex((n) => n.name === "Face");
+      const skin = json.meshes[json.nodes[node].mesh as number].primitives.find(
+        (p) => json.materials[p.material].name === "Face",
+      );
+      const names: string[] = measured.moves;
+      expect(Object.keys(preset)).toEqual([
+        ...names,
+        "blinkLeft",
+        "blinkRight",
+        "neutral",
+      ]);
+      const made = new Float32Array(
+        new Uint8Array(readFileSync(join(project, MOVES))).buffer,
+      );
+      const size = made.length / names.length;
+      names.forEach((name, k) => {
+        const bind = preset[name].morphTargetBinds.find(
+          (b: { node: number }) => b.node === node,
+        );
+        const got = accessor(skin?.targets?.[bind.index].POSITION as number);
+        expect(got.length).toBe(size);
+        let gap = 0;
+        got.forEach((d, i) => {
+          gap = Math.max(gap, Math.abs(d - made[k * size + i]));
+        });
+        expect(gap, name).toBeLessThanOrEqual(1e-6);
+      });
+    });
+  });
+
   describe("adds an accessory and runs the checks of the steps", () => {
     const own = `characters/${ACCESSORY}`;
     const made = (path: string) =>
@@ -584,6 +628,20 @@ checkVrm("other", ${JSON.stringify(vrm)}, ["back"], { skirt: "Hem" });
       );
       motions.set(ACCESSORY);
       motions.judge(ACCESSORY);
+      // The template has only the strand at the back
+      write(`${own}/swing-review.json`, {
+        absent: "ears pendant tail ribbon necklace cape wings".split(" "),
+        parts: {
+          "strand at the back": {
+            kind: "hair",
+            from: "turnaround.png, back",
+            swing: true,
+            why: "a long strand that hangs free",
+            springs: ["back"],
+            colliders: ["neck", "chest"],
+          },
+        },
+      });
       write(`${own}/build/build.py`, BUILD);
       write(".tmp/design.py", DESIGN);
       await task("model:build", ACCESSORY);
@@ -602,8 +660,7 @@ from step import STEPS, Work
 
 work = Work(sys.argv[1])
 for step in list(STEPS)[1:-1]:
-    work.passed(step, {})
-work.write()
+    work.passed(step, {}, work.hashes(step))
 `,
       );
       await task("run", ".tmp/skip.py", ACCESSORY);
@@ -626,6 +683,37 @@ work.write()
       );
     });
 
+    test("comparing each area on its own gives the same values and images as comparing all at once", {
+      timeout,
+    }, async () => {
+      const results = () =>
+        ["", "-head", "-expressions"]
+          .map((part) => `reference${part}.png`)
+          .concat("reference.json")
+          .map((name) => readFileSync(made(name), "base64"));
+      const apart = results();
+      await run(["model:check", ACCESSORY]);
+      expect(results()).toEqual(apart);
+    });
+
+    test("the final check gives the same values and record when it uses the kept results", {
+      timeout,
+    }, async () => {
+      const results = () => [
+        readFileSync(join(project, own, "progress.json"), "utf8"),
+        ...["art", "reference", "hand", "eye", "bend", "accessory"].map(
+          (name) => readFileSync(made(`${name}.json`), "utf8"),
+        ),
+      ];
+      const verdict = (out: string) => out.split("\ndesign sheets\n")[1];
+      const first = results();
+      const { out } = await run(["model:pass", ACCESSORY, "final"]);
+      expect(out).toMatch(/^reused art /m);
+      expect(out).toMatch(/^reused test /m);
+      expect(verdict(out)).toBe(verdict(passed.final));
+      expect(results()).toEqual(first);
+    });
+
     test.each([
       ["quality.py", "art"],
       ["compare.py", "reference"],
@@ -643,6 +731,7 @@ work.write()
     test.each([
       ["pierce.py", /T-pose \/ Hair \+ Shirt \/ intersections: \d+/],
       ["review.ts", new RegExp(`motion check of ${ACCESSORY}: passed`)],
+      ["swing.ts", new RegExp(`swing check of ${ACCESSORY}: passed`)],
       ["automated tests", /Tests\s+\d+ passed/],
     ])("%s runs to the end", (_, last) => {
       expect(passed.final).toMatch(last);

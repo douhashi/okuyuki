@@ -1,4 +1,4 @@
-// Checks, with turnarounds drawn from the shared head itself, that face_fit.py reads the width of the face beyond lines of hair and beside hands and ears, keeps the chin tip in place, and stops with the reason when there is too little to fit. The tool runs as a command, so what is checked is its exit code, what it prints and the file it writes.
+// Checks, with turnarounds drawn from the shared head itself, that face_fit.py reads the width of the face beyond lines of hair and beside hands and ears, keeps the chin tip in place even where the side views show the neck beside it, and stops with the reason when there is too little to fit. The tool runs as a command, so what is checked is its exit code, what it prints and the file it writes.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,10 +24,13 @@ sys.path.insert(0, str(ROOT / "tools/sculpt"))
 import cv2
 import numpy as np
 from face_fit import EAR, landmarks, load
+from quality import Glb
 
 K, GROUND, CHIN = 0.001, 1700, 1.4
+NECK = 20  # how far the neck reaches to the front in the side views (pixels)
 SKIN, HAIR = (190, 205, 240), (90, 70, 80)
 MIDDLES = {"front": 250, "left": 750, "back": 1250, "right": 1750}
+ACROSS = {"front": [1, 0, 0], "left": [0, 0, -1], "back": [-1, 0, 0], "right": [0, 0, 1]}
 HEAD = ROOT / "reference/vroid/head.glb"
 v, f, _ = load(HEAD)["skin"]
 at = landmarks(v, f)
@@ -52,11 +55,11 @@ def draw(name, case):
         y = (GROUND - r) * K
         if y >= 1.6:
             continue
-        above = y > CHIN + K / 2
-        half, deep = (round(cut(y, *k) / K) for k in ((front, 0), (center, 2))) if above else (30, 20)
+        half, deep = (round(cut(y, *k) / K) for k in ((front, 0), (center, 2))) if y > CHIN + K / 2 else (30, NECK)
+        left, right = (NECK if y < CHIN + case.get("neck", {}).get(k, 0) + K / 2 else deep for k in ("left", "right"))
         im[r, 250 - half : 250 + half] = SKIN if y > 1.37 else HAIR
         im[r, 1190:1310] = HAIR
-        im[r, 750 - deep : 810] = im[r, 1690 : 1750 + deep] = SKIN
+        im[r, 750 - left : 810] = im[r, 1690 : 1750 + right] = SKIN
     for x0, y0, x1, y1, thick in case.get("lines", []):
         cv2.line(im, (250 + round(x0 / K), row(y0)), (250 + round(x1 / K), row(y1)), HAIR, thick)
     for color, key in ((SKIN, "skin"), (HAIR, "hair")):
@@ -66,9 +69,28 @@ def draw(name, case):
         im[row(high) : row(low), 750 - round(ahead / K) : 750] = im[row(high) : row(low), 1750 : 1750 + round(ahead / K)] = SKIN
     cv2.imwrite(f"{name}.png", im)
     marks = {"low": 1.407, "ear": 1.45, "brow": 1.51, "nose": v[at["nose"], 1], "mouth": v[at["lip"], 1], "chin": CHIN, "eye": v[at["eye"], :2].tolist(), "tip": v[at["nose"], 2]} | case.get("marks", {})
-    art = {"image": f"{name}.png", "metres_per_pixel": K, "ground": GROUND, "views": {k: {"middle": m} for k, m in MIDDLES.items()}, "body": {"face": {"marks": marks}}}
+    art = {"image": f"{name}.png", "metres_per_pixel": K, "ground": GROUND, "views": {k: {"middle": m, "across": ACROSS[k]} for k, m in MIDDLES.items()}, "body": {"face": {"marks": marks}}}
     Path(f"{name}.json").write_text(json.dumps(art))
     return {f"{y:.2f}": cut(y, front, 0) * 1000 for y in (1.43, 1.44, 1.45, 1.46)}
+
+
+def receding(path):
+    """Writes the shared head with its chin tip moved 20 mm to the back."""
+    data, glb = bytearray(HEAD.read_bytes()), Glb(HEAD)
+    skin = next(n["mesh"] for n in glb.g["nodes"] if n["name"] == "skin")
+    i = glb.g["meshes"][skin]["primitives"][0]["attributes"]["POSITION"]
+    p, a = glb.read(i).copy(), glb.g["accessors"][i]
+    tip = (p[:, 1] < p[at["chin"], 1] + 0.004) & (np.abs(p[:, 0]) < 0.01) & (p[:, 2] > 0.03)
+    p[tip, 2] -= 0.02
+    start = len(data) - len(glb.blob) + glb.g["bufferViews"][a["bufferView"]].get("byteOffset", 0) + a.get("byteOffset", 0)
+    data[start : start + p.nbytes] = p.tobytes()
+    path.write_bytes(data)
+    return path
+
+
+def chin(path):
+    """The depth of the chin tip of the reference that was written (mm)."""
+    return float(np.load(path)["skin/v"][at["chin"], 2]) * 1000
 
 
 def ahead(path):
@@ -82,8 +104,9 @@ def ahead(path):
 def fit(item):
     name, case = item
     drawn, out = draw(name, case), Path(f"{name}.npz")
-    p = subprocess.run([sys.executable, ROOT / "tools/sculpt/face_fit.py", f"{name}.json", HEAD, out], capture_output=True, text=True)
-    return name, {"code": p.returncode, "out": p.stdout, "error": p.stderr, "drawn": drawn, "ahead": ahead(out) if out.exists() else None}
+    head = receding(Path(f"{name}.glb")) if case.get("receding") else HEAD
+    p = subprocess.run([sys.executable, ROOT / "tools/sculpt/face_fit.py", f"{name}.json", head, out], capture_output=True, text=True)
+    return name, {"code": p.returncode, "out": p.stdout, "error": p.stderr, "drawn": drawn, "ahead": ahead(out) if out.exists() else None, "chin": chin(out) if out.exists() else None}
 
 
 cases = json.loads(Path("cases.json").read_text())
@@ -100,6 +123,10 @@ interface Case {
   hair?: Box[];
   /** Skin that sticks out in the side views: how far to the front, from which height to which. */
   profile?: [ahead: number, low: number, high: number][];
+  /** How far above the chin tip each side view shows only the neck (m). */
+  neck?: { left?: number; right?: number };
+  /** Fit the shared head with its chin tip moved 20 mm to the back. */
+  receding?: boolean;
   marks?: { low?: number; ear?: number; brow?: number };
 }
 const HAND: Box = [0.085, 1.42, 0.115, 1.47];
@@ -129,6 +156,35 @@ const cases = {
     marks: { low: 1.4005 },
     profile: [[0.085, 1.4, 1.409]],
   },
+  "neck 3 mm above the chin": {
+    marks: { low: 1.401 },
+    neck: { left: 0.003, right: 0.003 },
+  },
+  "neck 5 mm above the chin": {
+    marks: { low: 1.401 },
+    neck: { left: 0.005, right: 0.005 },
+  },
+  "neck 11 mm above the chin": {
+    marks: { low: 1.401 },
+    neck: { left: 0.011, right: 0.011 },
+  },
+  "neck in the left view only": {
+    marks: { low: 1.401 },
+    neck: { left: 0.005 },
+  },
+  "neck in the right view only": {
+    marks: { low: 1.401 },
+    neck: { right: 0.005 },
+  },
+  "neck and brow too close": {
+    marks: { low: 1.401, brow: 1.43 },
+    neck: { left: 0.011, right: 0.011 },
+  },
+  "neck and brow just far enough": {
+    marks: { low: 1.401, brow: 1.4382 },
+    neck: { left: 0.011, right: 0.011 },
+  },
+  "a chin moved to the back": { receding: true },
   "ear too low": { marks: { low: 1.407, ear: 1.425 } },
   "just too close": { marks: { low: 1.407, ear: 1.4309 } },
   "just far enough": { marks: { low: 1.407, ear: 1.4312 } },
@@ -145,6 +201,8 @@ type Result = {
   /** Half the width that was drawn (mm), for each height. */
   drawn: Record<string, number>;
   ahead: number | null;
+  /** The depth of the chin tip that was written (mm). */
+  chin: number | null;
 };
 
 const at = mkdtempSync(join(tmpdir(), "face-fit-"));
@@ -221,6 +279,40 @@ test("a reference whose chin sticks out fails", () => {
   expect(got.out).toMatch(/^✗ chin ahead of the profile above it: /m);
 });
 
+test.each<[name: Name, from: string]>([
+  ["neck 3 mm above the chin", "1.4050"],
+  ["neck 5 mm above the chin", "1.4070"],
+  ["neck 11 mm above the chin", "1.4130"],
+  ["neck in the left view only", "1.4070"],
+  ["neck in the right view only", "1.4070"],
+])(
+  "the heights where a side view shows the neck do not pull the chin to the back: %s",
+  (name, from) => {
+    const got = results[name];
+    expect(got.code, got.out + got.error).toBe(0);
+    expect(
+      Math.abs(Number(got.chin) - Number(results.plain.chin)),
+    ).toBeLessThan(1);
+    expect(got.out).toMatch(
+      new RegExp(`^the profile line is fitted from ${from} m up, .*neck`, "m"),
+    );
+  },
+);
+
+test("nothing is left out of the profile line when the side views show no neck there", () => {
+  for (const name of ["plain", "low near the chin"] as const)
+    expect(results[name].out).not.toContain("neck");
+});
+
+test("a reference whose chin is too far back fails, by that value only", () => {
+  expect(results.plain.code).toBe(0);
+  const got = results["a chin moved to the back"];
+  expect(got.code, got.out + got.error).toBe(1);
+  expect(got.out.match(/^✗ .*/gm)).toEqual([
+    expect.stringMatching(/^✗ chin tip behind the profile above it: /),
+  ]);
+});
+
 test.each<[name: Name, shown: string[]]>([
   [
     "ear too low",
@@ -251,6 +343,15 @@ test.each<[name: Name, shown: string[]]>([
       "Raise `brow` above 1.4320 m",
     ],
   ],
+  [
+    "neck and brow too close",
+    [
+      "`brow` (1.43 m)",
+      "the neck below 1.4130 m",
+      "5 are needed",
+      "Raise `brow` above 1.4380 m",
+    ],
+  ],
   ["brow under low", ["`low` (1.407 m) and `brow` (1.4 m)", "0 points"]],
 ])(
   "too little to fit stops with the marks, their values, the reason and what to change: %s",
@@ -262,7 +363,10 @@ test.each<[name: Name, shown: string[]]>([
   },
 );
 
-test("low and ear just far enough apart are fitted", () => {
-  const got = results["just far enough"];
-  expect(got.code, got.out + got.error).toBe(0);
-});
+test.each<Name>(["just far enough", "neck and brow just far enough"])(
+  "marks just far enough apart are fitted: %s",
+  (name) => {
+    const got = results[name];
+    expect(got.code, got.out + got.error).toBe(0);
+  },
+);

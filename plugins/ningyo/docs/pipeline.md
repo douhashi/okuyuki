@@ -54,7 +54,7 @@ The next 4 things differ for each product, so they are not decided here. Write t
 - **A match from the front does not mean the 3D shape is correct.** Check every step from many directions, with both numbers and images (see [Viewing directions](#viewing-directions)). On the first model, we noticed only after comparing with the reference that the outer eye corners were more than 10mm too deep and the cheeks were flat.
 - **When you find a flaw by eye, make a way to measure it before you fix it.** Then the numbers show that it is fixed, and you notice if it breaks again later.
 - The same input must always make the same file, byte for byte. Fix the random seeds, and pin the versions of the Python dependencies at the top of each script.
-- Keep one cycle within 1 minute. The number of tries directly decides the quality.
+- Keep one cycle within 1 minute. The number of tries directly decides the quality. `model:build` makes only the parts that changed ([Reusing the parts that did not change](#reusing-the-parts-that-did-not-change)).
 - For each stage, write what you tried, what failed and how you solved it in `characters/<name>/journal.md`.
 - Follow the project's rules for the requirements of the consuming app, preparing the design sheets, storing large files, and registration and delivery (see [What the project decides](#what-the-project-decides)).
 
@@ -77,21 +77,52 @@ Commands take these step ids: `reference`, `skin`, `hand`, `clothes`, `head`, `e
 - The record of a passed step is kept in `characters/<name>/progress.json`, and `ningyo model:status <name>` shows it. If you change the design sheets, the measurements or the references, the records of the later steps go back to "needs re-check". If you change the motion set or a motion in use, `motion` and `final` go back to "needs re-check". Do not write this file by hand.
 - When `model:pass` fails, it deletes the record of the step. Only if a value could not be measured does the record stay, with `null` as that value. Such a step is not passed: it shows as "needs re-check" with the names of the values, and you cannot go to the next step. Fix the cause and run `model:pass` again.
 - **`final` is not finished when only the numbers pass.** Look at the images from many directions and record the verdict with `ningyo model:judge <name> <approve|revise> "<note>"`. Only then does it become "passed". `waive` ships the model with a flaw left in. Only the person who ordered the model decides that.
-- The records of all steps except `final` stay "passed" even if you change the VRM later, because the VRM changes with every step. Before you ship, run `model:pass` again for every step from `skin` to `motion` in order with the last VRM, not only for `final`. If a fix broke an earlier step, you find it here. Once `final` is "passed", `ningyo model:status <name>` lists the steps that were last checked with an older VRM. Ship only when it lists none.
+- The records of all steps except `final` stay "passed" even if you change the VRM later, because the VRM changes with every step. Before you ship, run `ningyo model:pass-all <name>`. It rebuilds every part of the VRM once and passes every step in order with it, and stops at the first step that fails. If a fix broke an earlier step, you find it here. Once `final` is "passed", `ningyo model:status <name>` lists the steps that were last checked with an older VRM. Ship only when it lists none.
 - The VRM you ship must be the exact file that went through `final` and the visual review. To confirm this, check that `ningyo model:status <name>` shows `final` as "passed".
+- A check whose inputs are all the same as the last time it passed is not run again. Its last result is used, and the output says `reused` instead of `measured` (see [Reused checks](#reused-checks)).
 - Fix one thing at a time. If 5 tries in a row do not improve it, look for the cause in the step before, then the references, then the measurements.
+
+### Reused checks
+
+Several steps use the same checks, for example the comparison with the design sheets and the automated tests. `model:pass` and `model:pass-all` keep the last result of each check in `.tmp/cache/checks/<name>/`, and use it again only if everything that could change the result is the same.
+
+- The checks that compare the VRM run again when the VRM, `art.json`, the images it points to, the references, the tools or their libraries, or the environment variables change. The automated tests, the motion check and `model:reference` can run any code of the project, so they also run again when any file of the project or of `node_modules` changes.
+- A check that failed, was stopped, or had an input that changed while it ran is never reused. Whether the values of the design sheet comparison pass is decided again every time. The verdict of the visual review is not part of this: it stays only for the same VRM, as before.
+- The full output of every check, also of a reused one, is in `.tmp/<name>-check/<check>.txt`.
+- Do not make an automated test depend on the network, the time, random numbers, `.tmp/`, or files outside the project. Nobody can see that these changed, so an old result would be used. Tests in `characters/<name>/` that read `progress.json` always run.
+- To measure everything again, delete `.tmp/cache/checks/<name>/`.
 
 ### Running the tools
 
 `ningyo …` is the command of this plugin. Run it in the top folder of the project. The list is in [Commands](tools.md#commands). `ningyo check` runs all the automated tests of the project. If the command is not found, or if it stops and says that something is missing, set up the requirements with `ningyo:project-setup`.
 `tools/…` is a path inside the tools folder. It does not exist in the project, so run it as `ningyo run tools/… <args>`. Your own scripts that use parts of the tools also run in the same environment with `ningyo run .tmp/….py`.
 
+### Reusing the parts that did not change
+
+`ningyo model:build <name>` keeps the result of each part (shapes, textures and weights) in `.tmp/cache/build/` and makes only the parts that changed, and the parts that rely on them. The VRM is the same file as when everything is rebuilt. It prints `reused` or `rebuilt` for each part.
+
+- A part is made again when any of these changes: the code it reaches in `build/` and its values, its arguments, any file in `design/` or `reference/`, any file in `build/` other than `.py` (such as `art.json`), any other file it reads, the tools, the shared references, the versions of Python and the libraries, or the computer.
+- If the result may depend on something else, such as the time, a random number without a seed or `globals()`, the part is made every time, and the reason is printed after `not kept for the next build`. Fix the reason, or the build stays slow.
+- `ningyo model:build <name> --fresh` rebuilds everything. Use it when you doubt a result. If a part comes out different although nothing changed, it prints the name of the part after `✗`.
+- `model:pass <name> final`, `model:pass-all` and `model:recheck` always rebuild everything.
+
+The parts are the functions that `build/build.py` passes to `make` of `tools/sculpt/reuse.py`. To split them, or to use it in a `build.py` that was made before it existed:
+
+1. Replace `import places` with `import reuse`, before the modules of the character.
+2. Make each part a function at the top level of `build.py`. Each part runs in a new process, so pass everything that is decided after the import as an argument, and return everything the part makes.
+3. Replace the parallel processing with `made = reuse.make({"Face": (head, still), "BodyMesh": (dressed, still, tips)})`. Hair that lies on the clothes comes in a second call, with the clothes as an argument: `made |= reuse.make({"Hair": (locks, sk, made["BodyMesh"])})`. When the clothes change, the hair is made again too.
+4. Pass the face and the body a copy of the skeleton from before the bones of the hair were added (`still = copy.deepcopy(sk)`). Otherwise moving one strand makes them again. The export fills in the missing bones.
+5. Do not split too finely. Every part starts a new process and repeats its own preparation, so parts that share a slow preparation, such as textures shaded by the same scene, are faster as one part with threads inside. Time a build before and after the split, and go back if it is not faster.
+6. Check that the VRM has not changed. If `final` has passed, run `ningyo model:recheck <name>`. Otherwise compare the hash of the file with the one from before.
+
+A `build.py` without `make` works as before. Only its distances from the body and the hand are reused.
+
 ### When the tools version changes
 
 The rules for versions are in [Tools version](tools.md#tools-version). A different version alone does not set a step back to "needs re-check". `ningyo model:status <name>` shows both versions. Rebuild the VRM with `ningyo model:recheck <name>` and compare it with the record.
 
 - If it is the same: the verdict of the visual review stays, and only the recorded version is updated. On a computer with a different kind of CPU, the hash changes because of rounding errors in the calculation and differences in image compression. In that case the numbers are compared. If the differences are within the tolerances (0.001mm for vertices, see `tools/sculpt/same.py`), the VRM counts as the same, and the kept VRM is not replaced.
-- If it is different: the VRM in `dist/` is replaced, and `final` goes back to "needs re-check". The old one is kept in `.tmp/models/<name>-before.vrm`. Pass `ningyo model:pass <name> final`, compare the model with the old one, and record the verdict with `ningyo model:judge`. Then run `ningyo model:pass <name> <step>` again for every step from `skin` to `motion`, because their records still belong to the old VRM. `ningyo model:status <name>` lists the ones that are left.
+- If it is different: the VRM in `dist/` is replaced, and `final` goes back to "needs re-check". The old one is kept in `.tmp/models/<name>-before.vrm`. Run `ningyo model:pass-all <name>` until it passes, because the records of all the steps still belong to the old VRM. Then compare the model with the old one, and record the verdict with `ningyo model:judge`.
 
 ### Viewing directions
 
@@ -114,6 +145,14 @@ Look at the model from diagonal directions, above and below too, not only from t
 The left and right blinks are compared with the expression reference like the other expressions. Closed eyes and gaze limits are measured with `blink` only, because each half moves its eye exactly as `blink` does. The automated tests check that this is true, that the open eye does not change, and that neither half is missing.
 
 Accessories have no shared reference, so samples prepared to match the drawing style are used as the reference. Hair and skirts have no reference either. Check them with the 4 directions of the design sheets and the captures of `ningyo model:look <name>` (body from 16 directions, face from 14 directions, all expressions from the front and diagonally).
+
+### Which images to open
+
+Every opened image stays in the conversation, and is read again with every message after it. The capture tools name the images that are `changed`, `new` or the `same` as the files that were there (see [Capturing and comparing](tools.md#capturing-and-comparing)), so choose by name.
+
+- **While fixing (phase 3)**: open only the single images that are `changed` or `new` and show the place you are fixing. Do not open the arranged images or the other directions yet.
+- **At the end of the step (phase 4), in the check by another agent and in the final check**: open every direction, also the images that are the `same`.
+- `same` means the same as the file that was there. It does not mean that you have seen it, or that it has no flaw. A newly started agent opens every image in `Images to look at` once, even if it is the `same`.
 
 ## Skills and subagents
 
@@ -148,6 +187,21 @@ This process can run by itself with the skills of the `ningyo` plugin, which is 
 - Every skill that covers a step has these 4 headings: "1. Check the materials", "2. Check the reference", "3. Create" and "4. Verify". Under "4. Verify", write the `model:pass` of the steps that the skill covers.
 - When you add a step, change `STEPS` in `tools/sculpt/step.py` and the skill for the step together.
 
+### Handing work to a new agent
+
+Every message in a long conversation reads the whole conversation again. So the lead never gives a second piece of work to an agent that has made something: after a `revise`, after `stopped`, and when going back to an earlier step, a newly started agent does the work. It gets these 4 lines, the **handoff**, and not the earlier conversation.
+
+```
+To fix: each place, the direction it is seen from, how it looks, and the value and limit if there is one
+Tried: each thing that was tried, and how the values or the look changed
+Current values: the settings that matter for the fix (file, name, value), and the measured values now
+Images to look at: for each image, its path and the direction or the row and column to look at
+```
+
+- The maker returns the handoff at the end of its work. It keeps in `Tried` what it received there and still matters. The lead replaces `To fix` with the problems the inspector found, and adds the images the inspector named to `Images to look at`.
+- Keep each line to what the next agent needs for the fix. Write `none` if there is nothing. The whole history stays in `journal.md`.
+- The inspector never receives a handoff.
+
 ## Starting a new character
 
 Start from the neutral template (`tools/sculpt/template/` in the tools folder). Do not copy the `build/` of another character. The scale of the original design sheets and shapes that belong only to that character would remain.
@@ -174,7 +228,7 @@ If there is no project yet, make one first. See [Project initialization](tools.m
 | `face.py` | Surfaces of the head shape, eyes, nose, mouth and expressions | Change only the thickness and the ear table. Add the eyelash tips. The calculations can be used as they are |
 | `body.py` | Skin, hands and legs, and clothes and shoes | Rebuild the clothes and shoes. For the skin, hands and legs, change only the heights of the cuts |
 | `hair.py` | Hair shapes and textures | Rebuild it. At first it has only a surface that covers the head and one strand at the back |
-| `swing.py` | Bone chains, weights and colliders of the swinging parts | Rebuild it to match the hair. Write the names of the bone chains in `<name>.test.ts` too |
+| `swing.py` | Bone chains, weights and colliders of the swinging parts | Rebuild it to match the parts that swing ([Swinging parts](sculpting.md#swinging-parts-spring-bones-swingpy)). Write the names of the bone chains in `<name>.test.ts` too |
 | `face_art.py` | Textures of the skin, irises, sclera and eyebrows | Change the colors, and redraw the lines of the irises and skin |
 | `dress_art.py` | Textures of the clothes and skin | Rebuild it. Draw in the pixel coordinates of the turnaround |
 | `build.py` | Display name, assembly of the parts, materials | Match the colors and add parts |
@@ -216,7 +270,7 @@ The shared references are the starting point for every character. The ones fitte
 
 The coordinates are the same in all files: **the unit is m, the character's left is +x, up is +y, the front is +z, and the feet are at 0**.
 
-1. **Decide the scale.** On the turnaround, read the row of the feet (`ground`) and the row of the top of the head. The body height divided by the difference is the length of 1 pixel (`metres_per_pixel`).
+1. **Decide the scale.** On the turnaround, read the row of the feet (`ground`) and the row of the top of the head. The body height divided by the difference is the length of 1 pixel (`metres_per_pixel`). `ground` may be a whole number or a fraction such as 1987.5, when the feet are between two rows.
 2. **Decide the center columns.** Write the center column of each of the 4 figures in `middle` of `views`, counted in pixels from the left edge of the image. It may be a whole number or a fraction such as 766.5, when the center is between two pixels. For the front and back, use the middle of the neck and crotch. For the sides, use a vertical line that passes slightly in front of the ankle. If the line passes through the same place in the left and right views, their front-to-back values agree.
 3. **Measure at each height.** The table from these commands is the basis for the bone positions and for the cross-section tables used in modeling.
 
@@ -224,6 +278,8 @@ The coordinates are the same in all files: **the unit is m, the character's left
    ningyo run tools/sculpt/measure.py characters/<name>/build/art.json 25          # every 25mm
    ningyo run tools/sculpt/measure.py characters/<name>/build/art.json 5 1.30 1.45 # only the neck, every 5mm
    ```
+
+   If a section runs across a gap where the background shows, such as between the body and an arm on the hip, write a point inside the gap in `open` of `views` (see [Settings](#settings-in-artjson)) and measure again.
 
 4. **Decide the scale of the face.** `face.png` is an enlargement of the head in the turnaround. Measure the chin tip, the eyes and the head width in both images, and get the length of 1 pixel from the size ratio. Also write the row and height of the chin tip and the center column of the face in `face`.
 5. **Read the landmarks.** On an image with a grid over it, read the values in the table below, convert them to m, and write them in `body.face.marks`. The last 4 numbers of `grid.py` are the range to look at (in pixels).
@@ -237,8 +293,8 @@ The coordinates are the same in all files: **the unit is m, the character's left
    | `eye` | The positions `[x, height]` of the character's left eye, in this order: inner corner, outer corner, top, bottom |
    | `nose`, `mouth`, `chin` | The heights of the nose tip, the line where the lips meet, and the chin tip |
    | `tip` | The front-to-back position of the nose tip, read from the side view |
-   | `low` | The height of the lower end of the range where the profile line is fitted. 7mm above the chin tip. The head width is fitted from 20mm above here |
-   | `ear` | The height where the cheek outline starts to be hidden by the ear or hair in the front view. The head width is fitted to the outline up to 12mm above here. It must be more than 24mm above `low`. A line of hair that ends inside the cheek does not matter, because the skin beyond it is included. Where hair comes from outside the face and crosses the outline, only the skin inside the hair is read, so put `ear` more than 12mm below the lowest place where it crosses. If `ear` then comes too close to `low`, lower `low` too, but keep it where the side views show the chin and not the neck |
+   | `low` | The height of the lower end of the range where the profile line is fitted. 7mm above the chin tip, even where the side views show the neck there, because those heights are left out of the profile line. The head width is fitted from 20mm above here |
+   | `ear` | The height where the cheek outline starts to be hidden by the ear or hair in the front view. The head width is fitted to the outline up to 12mm above here. It must be more than 24mm above `low`. A line of hair that ends inside the cheek does not matter, because the skin beyond it is included. Where hair comes from outside the face and crosses the outline, only the skin inside the hair is read, so put `ear` more than 12mm below the lowest place where it crosses. If `ear` then comes too close to `low`, lower `low` too, but keep it above the chin tip |
    | `brow` | The height of the upper end of the range where the profile line is fitted. **It is not the height of the eyebrows.** Choose the highest place above the upper edge of the eye where the side view shows the skin of the forehead not hidden by the bangs |
 
    Write the frames that the checks look at on the face design sheet in `face`, as left, top, right, bottom in pixels.
@@ -281,6 +337,15 @@ Fixed edge points can become outdated, so the error after fitting is measured wi
 
 To find where the body does not match, look at the mean and maximum error printed for each body part. If `did not converge` appears, the shape is unfinished because the round limit stopped it. Do not use it as a reference. Check the ranges and bones that you changed last.
 
+A part without points to compare has one of these lines instead of the errors. The other parts decide whether the check passes.
+
+- `it is inside the clothes`: the body does not stick out of the clothes. This is normal for loose clothes.
+- `no outline could be read from the turnaround to compare`: the drawing shows no line of that part in the range. Check the `range` in `body.fit`. For the neck, which is always fitted where its skin is visible, this is normal if hair or a collar hides it.
+
+`no left-right width to fit: torso` (or `legs`) after the table means that the left-right line of that part could not be read at any height, for example because hair or a large bow joins the torso. The check can still pass, but the width of the body there is only a guess. For the torso, write `widths` (below). For the legs, correct the `range`.
+
+If no part has a point, the outline error `could not be measured`, and the check fails with the names of the parts. Add to `body.fit` a part whose line is visible in the turnaround, or correct its `range`. If a part has more `cloth` than the drawing shows, lower it.
+
 A penalty keeps the body shape values from going too far from human variation. Without it, the shape matches the lines but is not a human body.
 **Where to fit depends on the outfit, so write it in `body.fit` of `art.json`.** There are 6 body parts: `legs`, `torso`, `chest`, `upper_arms`, `forearms` and `shoulders`. For each one, decide the range to fit (m) and the thickness of the cloth that covers it.
 
@@ -290,6 +355,7 @@ A penalty keeps the body shape values from going too far from human variation. W
 
 - `range` is the height from the feet for `legs`, `torso` and `chest`, and the distance from the center of the body for `upper_arms`, `forearms` and `shoulders`.
 - Without `cloth`, the body is fitted exactly to the outline. With `cloth`, it stays inside by that thickness. Do not write it for skin and thin tights. Use about 6mm for thin clothes. For loose clothes that hang straight down from the chest, use 30 to 35mm at the belly. If the value is too small, the belly swells out to the line of the clothes.
+- `widths` is only for `torso`, for when hair or a bow hides its left and right lines. Write the width of the body at a few heights inside the `range`, as `[height, width]` in m: `"widths": [[1.04, 0.19], [1.12, 0.151]]`. Measure the width of the clothes in the front view on an image with a grid over it (`tools/sculpt/grid.py`), and subtract the thickness of the cloth on both sides, because `cloth` is not subtracted from it. The body is fitted exactly to it, half to each side of the center. With `widths`, no width of the torso is read from the drawing, so include the narrowest and the widest heights. The front-to-back lines are still read.
 - Where skin or thin cloth is visible, include everything down to the ankles in the range. The error of places left out is not in the mean that decides whether the check passes.
 - The value for the places left out is printed under "error where skin or thin cloth is visible but not in the ranges of body.fit". If it is large, widen the range or record why you left the place out. It is measured within `height` of the `skin` parts of `body.parts`. For the legs, the hem and shoes are excluded. For the forearms, places that are not skin color are excluded.
 - Do not include places where the line of the body cannot be seen, such as a wide hem or loose trousers. They are decided from the bone positions and the range of human variation.
@@ -301,11 +367,11 @@ This brings the head of Vita close to the face design sheet. It repeats the foll
 1. Match the size by the distance between the eyes and the chin (first time only).
 2. Match the width at each height to the cheek outline of the front view. The outline is followed upward from `low`, each side by itself. Where a line of hair cuts the cheek, the skin beyond the line is included if it ends where the outline below leads. Hands and ears beside the outline are not included. Heights where the middle of the face is not skin are left out.
 3. Move the 4 eye corners, the nose tip, the mouth and the chin tip to their positions on the design sheet. The places between are filled in smoothly.
-4. Match the depth to the profile line of the side view. Gradual differences are spread over the whole face, and fine differences such as the nose only over the middle.
+4. Match the depth to the profile line of the side view. Gradual differences are spread over the whole face, and fine differences such as the nose only over the middle. Just above the chin tip (less than 12mm), a side view may show the neck instead of the chin: its line is more than 15mm behind the profile 12 to 20mm above the chin tip. If either side view shows the neck, that height and everything below it are left out, and the tool prints the height where the fitting starts.
 
 The depth of the eyes, the roundness of the cheeks and the curve of the eyelids stay as in the reference.
 
-If there are too few heights to fit, it stops before it writes the reference, and shows the 2 landmarks to change (`low` and `ear`, or `low` and `brow`), their values and the reason.
+If there are too few heights to fit, it stops before it writes the reference, and shows the 2 landmarks to change (`low` and `ear`, or `low` and `brow`), their values and the reason. If the neck was left out and too little remains, only `brow` can be changed, and it shows the value to raise it above.
 
 **Only the part in front of the ears is used as the reference.** The back of the head and the nape are not fitted to the design sheets, and they are not used in modeling or in the checks. For a character whose hair is tied up so that the nape is visible, make them to match the side and back views (the reference may stick out at the back in the check images).
 
@@ -330,6 +396,7 @@ The hands on the turnaround are drawn open, so they tend to be large. If you cop
 | Head: error of the 4 eye corners | 0.1mm or less |
 | Head: mean error of the outline and of the profile | 1mm or less |
 | Head: how far the chin tip is ahead of the profile 12 to 20mm above it | 5mm or less |
+| Head: how far the chin tip is behind the profile 12 to 20mm above it | 20mm or less |
 
 Besides the numbers, look at the 4 images in `.tmp/<name>-check/`.
 
@@ -345,6 +412,7 @@ Besides the numbers, look at the 4 images in `.tmp/<name>-check/`.
 - If only the body bones are far off, suspect the positions in `skeleton.py`. If only the outline is off, use `measure.py` to see whether clothes or hair are mixed into the ranges read from the design sheets.
 - If the shape of the face is crushed, suspect the range of heights read from the design sheets. In a past case, the skin of the neck and the lines of the nose and mouth were taken for the outline.
 - If the chin tip is too far ahead, look at the side views from `low` up. Something other than the face, such as a collar or a hand, may be mixed into the profile line.
+- If the chin tip is too far behind, look at the side views from `low` to 20mm above the chin tip. Something in front of the face may be mixed into the profile line, or the neck may show higher than the 12mm that are looked at. Correct `chin` if it is not the height of the chin tip, or raise `low` above the heights that do not show the chin.
 - Condition to continue: `ningyo model:pass <name> reference` passes, and the 4 images have no flaws. After it passes, save `reference/*.npz` by the project's rules. If you change the design sheets, `art.json` or `skeleton.py`, start again from making the references.
 
 ## 3. Modeling
@@ -364,9 +432,9 @@ Work from the base up, in the order of the steps below. Each step is done as des
 | `expressions` | 5 emotions, blink, 5 mouth shapes. The export splits the blink into `blinkLeft` and `blinkRight` | Expression reference, expression samples | The cheek and jaw motion, the dents and the unclosed eye area are within the limits. No surface is flipped |
 | `hair` | Hair surface and hair strands | Turnaround, face design sheet | The outline of the whole body, the skin of the profile and the visible iris area are within the limits. The head values also stay within the limits |
 | `texture` | Textures of the skin, irises and clothes, shading, outlines | Design sheets | The color difference is within the limits. The shapes of the body and head also stay within the limits |
-| `weights` | Bone weights, swinging of the hair and hem | Weights of the body reference | The automated tests pass (no stretching or poke-through when the model moves) |
+| `weights` | Bone weights, the decision of what swings, swinging parts | Weights of the body reference, design sheets | The automated tests pass (no stretching or poke-through when the model moves). Every candidate for swinging is decided with a reason, and the VRM matches the record |
 | `accessories` | Removable parts | Accessory samples (`design/accessory-<accessory>.png`) | The errors of the shape, color and pattern are within the limits. Each accessory is a separate part, and the automated tests pass |
-| `motion` | A motion for each role, and the motion set | "Behavior" and "Motions" of the character profile, gesture samples | The roles and expressions of the profile are all there, and the motions stay within the range of the character's behavior. The decision between shared and custom, and its reason, are recorded |
+| `motion` | A motion for each role, and the motion set | "Behavior" and "Motions" of the character profile, gesture samples | The roles and expressions of the profile are all there, and the motions stay within the range of the character's behavior. The decision between shared and custom, and its reason, are recorded. At the peak of each custom motion, the pose is within the ranges decided from the drawing |
 
 - To see only the values of unfinished work, use `ningyo model:check <name> <area>`. An area is `body`, `head`, `expressions`, or the name of a body part defined in `body.parts` of `art.json` (for example `legs forearms`). The comparison with the design sheets prints all the values, so you may ignore a `✗` for places you have not made yet.
 - `hair`, `texture` and `weights` have no reference, or their flaws are hard to see in numbers. Also look at the captures of `ningyo model:look <name>` in those steps.
@@ -402,7 +470,7 @@ The limits are the same for all characters. `tools/sculpt/limits.json` is the so
 From left to right: design sheet, model, difference (`art.png`). Red is only in the design sheet, and blue is only in the model.
 
 - See-through parts are laid over what is behind them, as on the screen. A part with an opacity of 0, such as a blush that only an expression shows, does not change the colors.
-- White clothes and hair can have the same color as the background, so what is enclosed by the outline counts as the body. A gap that is open to the background in the opposite view does not count as the body (when it is larger than 400 pixels). Write a gap that is closed in both views in `open` of the settings.
+- White clothes and hair can have the same color as the background, so what is enclosed by the outline counts as the body. A gap that is open to the background in the opposite view does not count as the body (when it is larger than 400 pixels). Write a gap that is closed in both views in `open` of the settings. The references are fitted to the same outline.
 - The mouth line is looked for by how much darker it is than the skin, so its position and width are also measured when it is only 1 or 2 pixels wide.
 
 | What is measured | Limit | Where to look when it is outside |
@@ -506,7 +574,7 @@ For a black dot or line, add `pick=<x>,<y>` to the capture. It shows which surfa
 3. Add to `characters/characters.json` which character this model is a variation of, and the name to show on screen (the format is in [Motion set](motion.md#motion-set)).
 4. Write what you changed during the work back into `docs/business/<name>.md`.
 5. Pass `ningyo check`.
-6. Save the VRM that passed `model:pass <name> final`, the character references and the design sheets by the project's rules, and then open a PR.
+6. Pass `ningyo model:pass-all <name>`, and check that `ningyo model:status <name>` shows all 13 steps as "passed". Save this VRM, the character references and the design sheets by the project's rules, and then open a PR.
 7. Register with the consuming app and deliver by the project's rules. If there are no rules, do not do it.
 
 - Condition to continue: `ningyo check` passes completely, and the person who ordered the model has approved the appearance.
@@ -521,13 +589,13 @@ For a black dot or line, add `pick=<x>,<y>` to the capture. It shows which surfa
 
 | Item | Meaning |
 |---|---|
-| `image`, `metres_per_pixel`, `ground` | The turnaround, the length of 1 pixel, the row of the feet |
-| `views` | For each view: the center column (`middle`, a whole number or a fraction; see [2-1](#2-1-measuring)), the direction that is the right of the image (`across`), the direction toward the viewer (`toward`), and the heights where the profile is compared (`face`). `open` is needed only for a gap between body parts, such as an arm on the hip, that is closed all around in both opposite views: one point inside each gap, as `[column, row]` in pixels of the image |
+| `image`, `metres_per_pixel`, `ground` | The turnaround, the length of 1 pixel, the row of the feet (a whole number or a fraction; see [2-1](#2-1-measuring)) |
+| `views` | For each view: the center column (`middle`, a whole number or a fraction; see [2-1](#2-1-measuring)), the direction that is the right of the image (`across`), the direction toward the viewer (`toward`), and the heights where the profile is compared (`face`). `open` is needed only for a gap between body parts, such as an arm on the hip, that is closed all around in both opposite views: one point inside each gap, as `[column, row]` in pixels of the image. The measurements for the references and the comparison with the design sheets both use it |
 | `hands` | Nothing farther from the center than this is compared, because the direction of the hands differs from the design sheets |
 | `skip` | Parts to leave out of the comparison (accessories) |
 | `face` | The scale, center and chin tip of the face design sheet, and the ranges to compare (`box`, `eyes`, `mouth`; see [2-1](#2-1-measuring)). `iris` is the iris color. `eye_shift` is the amount that puts back a correction made to a left-right eye offset in the design sheet |
 | `hand` | Settings for fitting the hand reference (size and so on) |
-| `body.fit` | The ranges where the body reference is fitted to the design sheets, and the thickness of the cloth (see [2-2](#2-2-body-toolssculptfitpy)) |
+| `body.fit` | The ranges where the body reference is fitted to the design sheets, the thickness of the cloth, and the torso widths measured by hand (see [2-2](#2-2-body-toolssculptfitpy)) |
 | `body.parts` | The body parts to compare with the reference. You choose the names. `skin` measures the distance from the reference, and `clothes` measures poke-through |
 | `body.face` | The face landmarks (`marks`; see [2-1](#2-1-measuring)), the lower end for comparing the head shape with the reference (`low`, 14mm above the chin tip), and the ellipses that are not compared (`skip`: for the eyes, nose and mouth, the left-right position and height of the center, half the width, half the height) |
 | `accessories` | The sample for each accessory node. `image` is the sample image. `views` has, for each named direction to compare, the frame in the image (`box`: left, top, right, bottom in pixels), the length of 1 pixel (`metres_per_pixel`), the directions that are right and up on the screen when looking at the model (`across`, `up`: in the same coordinates as the bones, at right angles to each other), and the materials to compare (`only`: all of them if not written) |
@@ -539,11 +607,13 @@ For a black dot or line, add `pick=<x>,<y>` to the capture. It shows which surfa
 |---|---|---|
 | `model:reference` | The error between the character references and the design sheets | By hand, every time you make the references |
 | `model:ready`, `model:pass` | The materials and references before a step, and the result and record of each step | By hand, at the start and end of a step |
+| `model:pass-all` | Every step in order, with one VRM | By hand, before finishing and after the tools version changed the shape |
 | `model:judge` | The record of the verdict after looking at the images from many directions | By hand, after the final check |
 | `model:check` | The error from the design sheets and references, defects in the mesh and weights, the movement of the expressions | By hand, every time you rebuild |
 | Automated test (`tools/model/check-vrm.ts`) | What a VRM needs to work, and flaws when it moves | `ningyo check` |
 | Automated test (`tools/motion/clips.test.ts`) | Broken poses in the shared motions | The checks of the tool developer |
-| `tools/motion/review.ts` | Whether the roles and expressions of the profile are all there, whether there is a decision between shared and custom, and whether the motions stay within the range of the character's behavior | The `motion` and `final` steps |
+| `tools/motion/review.ts` | Whether the roles and expressions of the profile are all there, whether there is a decision between shared and custom, whether the motions stay within the range of the character's behavior, and whether the pose at the peak of each custom motion is within the ranges decided from the drawing | The `motion` and `final` steps |
+| `tools/model/swing.ts` | Whether every candidate for swinging is decided with a reason, and whether the springs and colliders of the VRM match the [record](sculpting.md#record-of-the-swinging-parts) | The `weights` and `final` steps |
 | Visual review | Appearance that none of the above shows | Before finishing |
 
 `check-vrm.ts` looks at: whether the required bones and expressions exist, the T-pose, the VRM version, the triangle count, how much the surfaces stretch when the shared motions are applied, that there are swinging parts, and that the hair does not sink into the colliders.
@@ -555,10 +625,63 @@ Depending on the build of the body, you can add the following.
 | `skirt` | At the height of the hem, the legs do not go outside the ring of skirt bones. Pass the name of the springs without their numbers: with `"Hem"`, the ring is `Hem0`, `Hem1` and so on. It needs at least 3 springs, in the order around the hem. A spring with another name, such as `HemFront`, is not part of the ring |
 | `apart` | Neighboring fingers are not joined |
 | `palm` | The palm has no folds or holes |
-| `shut` | The eyes close completely in the expressions you pass. With `blink`, also that `blinkLeft` and `blinkRight` each close one eye and leave the other as it is |
+| `shut` | The eyes close completely in the expressions you pass, and more than half of the iris vertices of each eye are visible from the front in the neutral face. The surface of the iris itself does not count as hiding them. With `blink`, also that `blinkLeft` and `blinkRight` each close one eye and leave the other as it is |
 | `wink` | The left and right blinks are there, each moves only its own side, and together they equal the blink. Checked unless you pass `false`. Do that only for a VRM that was made without them and cannot be rebuilt with these tools |
 | `body` | The bone lengths and the shoulder line do not go far from the body standard ([`reference/anime/`](../reference/anime/README.md)). If a size differs for a reason, write the allowed difference in the test. For a body with hair tied high, pass the head material to `top`, so that the top of the head is not measured at the hair |
 
-Poke-through, folded cloth, and holes that show the background during motions are checked by `checkStrain` in `tools/model/check-strain.ts`. It measures them in the motions of the model's motion set and in extreme poses. Write the highest allowed value for each pair in the character's test.
+Poke-through, folded cloth, and holes that show the background during motions are checked by `checkStrain` in `tools/model/check-strain.ts`. Poke-through is judged only in the motions of the model's motion set (the next section). Folds, holes, sinking and separated pieces are also measured in extreme poses; write the highest allowed value of each in `limits` in the character's test. When a motion pokes through at its peak, fix it in the order of [When the peak pokes through](motion.md#when-the-peak-pokes-through).
 
 After you rebuild, pass `ningyo check` on your machine before you commit. With `REPORT=1`, the measured values are printed too ([`tools.md`](tools.md)).
+
+### Visible poke-through
+
+Where one surface comes through another, they cross in a line. The check measures how much of that line can be seen from outside, from 8 directions around the body, every 0.1 seconds. Crossings that other surfaces hide do not count. The number of crossing triangles is only printed.
+
+```ts
+checkStrain(name, {
+  pairs: ["Hand:left/Coat:right", "Leg/Skirt+SkirtLining", "Hair/Coat"],
+  skin: ["Face", "Neck", "Hand", "Leg"],
+  close: ["Face", "Hand@Hand|Index|Middle|Ring|Little|Thumb"],
+  limits: { "fold/Coat": 30 },
+  own: { "deep-bow": { "fold/Coat": 90 } },
+  kept: [{ motion: "wave", pair: "Hair/Coat", mm: 70, seconds: 1.2, why: "A lock rests on the collar. At the normal size it looks like it lies on top" }],
+});
+```
+
+| Item | What to write |
+|---|---|
+| `pairs` | The pairs of parts that must not show through each other. Join several materials of one side with `+`. Parts that are joined on purpose, such as the root of a tail and the slit it comes out of, do not belong here |
+| `skin` | The materials of the skin and the body |
+| `close` | The surfaces of the face and the hands. If the material of the hand also covers the arm inside the sleeve, choose the bones with `@`, or every place on the sleeve counts as near a hand |
+| `limits`, `own` | The limits for `fold`, `hole`, `sink` and `loose`, and the values that differ in one motion or extreme pose |
+| `kept` | The poke-through that stays on purpose: the motion id, the pair exactly as in `pairs`, the longest visible length (`mm`), how long it may stay longer than the length that may stay in the table below (`seconds`), and the reason (`why`). An entry without a reason fails, also where the VRM is missing. Its values cover the whole pair, so keep them close to what is measured |
+
+The limits are the same for every character (`LIMITS` in `tools/model/visible.ts`). A pair fails when it stays over the first value for too long in one direction, or goes over the last value even once.
+
+| Kind | Visible length that may stay | How long it may stay longer | Never over |
+|---|---|---|---|
+| `strict`: one side is `skin`, or the place is within 30 mm of `close` | 10 mm | 0.2 s | 30 mm |
+| `cloth`: cloth and hair, elsewhere | 40 mm | 0.5 s | 150 mm |
+
+They were decided on two finished models and one earlier version with a known flaw, by looking at the places near the values at the normal display size (1080p, about 0.6 px/mm, whole body and waist up) and enlarged.
+
+| Kind | Value | How it looked at the normal size |
+|---|---|---|
+| `strict` | 24 mm for 0.2 s (a wrist at its own cuff) | Not noticed |
+| `strict` | 15 mm for 3.3 s (fingers that pinch a cuff), 18 mm the whole time (a hand on its own frill) | Not noticed, because the hand is meant to touch there. 10 mm is only 6 px, so the limit stays there, and a touch like this goes to `kept` |
+| `strict` | 61 mm at the start of a motion (fingertips in the trousers) | Hard to notice. Enlarged, the fingers look short |
+| `strict` | 102 mm at the start of a motion (the same) | Three fingers look cut short. The limit for a moment is between 24 and 102 mm, and stays near the lower end because people look at hands |
+| `strict` | 70 to 119 mm the whole time (dark tights against the dark layers behind them) | Not noticed, because both have the same color. Skin in another color would be, so the limit does not follow it. It goes to `kept` |
+| `cloth` | 45 to 48 mm for 1 to 4 s (a ruffle at the cuff, the root of a tail) | Not noticed |
+| `cloth` | 61 mm for 0.2 s, 105 mm for 0.3 s (a sash in a sleeve that swings past) | Not noticed while it moves |
+| `cloth` | 104 to 123 mm for 3.5 s (the same sash in a pose that stops) | Hard to notice, because both are dark. Enlarged, a piece of the sash comes out of the outside of the sleeve. The final review sent the model back for this sash, so it has to fail |
+| `cloth` | 146 mm in one moment (a frill that swings back) | Not noticed. Nothing longer than 150 mm that passes in a moment was seen, so it is the end of what was checked |
+
+To decide them again, print the values with `REPORT=1`, capture the second and the direction of the values just under and just over a limit with `tools/shoot.ts` (`SIZE=1920x1080`, `view=full` with `turn`, and `view=upper`), and look at the images without enlarging them. Change `LIMITS` only for a reason that holds for every character. Do not raise it so that a model passes. What should stay in one motion goes to `kept`.
+
+The check does not find:
+
+- Skin that shows where no surfaces cross, such as an open seam or a gap between two parts. Look for it in the images.
+- The first 0.3 seconds of a motion, when the swinging parts are still falling from the T-pose.
+- Anything behind a surface with a cutout texture (`MASK`), such as lace. It counts as solid. See-through surfaces (`BLEND`) hide nothing.
+- Poke-through in extreme poses. It is only printed with `REPORT=1`, because these poses are not delivered.

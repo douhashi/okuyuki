@@ -333,18 +333,75 @@ They are set for each part in `look` of `build.py`.
 
 ## Swinging parts (spring bones, `swing.py`)
 
-- Hair: 8 chains at the sides and back, and one for each strand of the bangs and beside the face. Each has 3 or 4 joints. Make the root stiff and the tip softer (45% less at the tip).
+Decide what swings from the design sheets before you make any bone chain. Parts that nobody decided about are left out without anyone noticing.
+
+### Record of the swinging parts
+
+Write `characters/<name>/swing-review.json` in the `weights` step. Look in the design sheets and the accessory samples for each candidate in the table of [Initial values](#initial-values-of-the-springs), and for anything else that hangs or stands free. `weights` and `final` compare the record with the VRM (`tools/model/swing.ts`).
+
+```json
+{
+  "absent": ["wings"],
+  "parts": {
+    "fox ears": { "kind": "ears", "from": "face.png", "swing": true, "why": "thin and soft", "springs": ["earLeft", "earRight"], "colliders": [] },
+    "cap": { "kind": "other", "from": "turnaround.png, front", "swing": false, "why": "stiff felt" }
+  }
+}
+```
+
+This example is not complete: the check also asks for the candidates it does not mention.
+
+| Item | Meaning |
+|---|---|
+| `absent` | The ids of the candidates that are not in the drawings. Every other candidate needs a part |
+| `parts` | Every part that could swing, also the ones you keep still, under any name |
+| `kind` | The id of the candidate, or `other` (such as a skirt) |
+| `from` | Where in the drawings the part is |
+| `swing`, `why` | Whether it swings, and the reason |
+| `springs` | Only if it swings: the names of its bone chains without the numbers at the end. All the springs of the VRM must be in the record |
+| `colliders` | Only if it swings: the collider groups that each of these chains touches. `[]` if none. Give chains that touch different groups different names, and write them as separate parts |
+
+- `model:start` does not make this file. A model made before the record existed needs it the next time it goes through `weights` or `final`. Its earlier records stay valid.
+- For a removable accessory that swings, make the bone chain and the colliders here, and the surface in the `accessories` step. The chain follows the sample, so prepare the [accessory sample](character-design.md#accessory-samples) before the chain.
+
+Keep these still:
+
+- Hard things (hats, glasses, shoes, metal ornaments). If they bend, they look like rubber. Attach them to one bone. What hangs from them may swing.
+- Cloth that lies on the body (tight sleeves, tights, a bodice). It already moves with the weights of the body, and a spring would only push it into the skin.
+
+### Initial values of the springs
+
+| Part (`kind`) | Joints | Stiffness (root → tip) | Gravity | Drag | Collision radius | Colliders |
+|---|---|---|---|---|---|---|
+| Hair at the sides and back (`hair`) | 3 or 4 | 1.10 → 0.60 | 0.10 | 0.50 | 10 mm | Neck, shoulders |
+| Hair beside the face (`hair`) | 3 or 4 | 1.30 → 0.70 | 0.10 | 0.50 | 10 mm | Neck, shoulders |
+| Bangs (`hair`) | 3 or 4 | 2.0 → 1.1 | 0.10 | 0.50 | 6 mm | Neck, shoulders |
+| Skirt (`other`) | 5 | 0.90 → 0.50 | 0.25 | 0.55 | 22 mm | Thighs, shins, hips |
+| Hood, cape (`cape`) * | 5 | As the skirt. A small hood: as the hair at the back | | | | Shoulders, back |
+| Animal ears (`ears`) * | 3 | 4.0 → 2.2 | 0 | 0.60 | 6 mm | Standing: none. Drooping: head |
+| Wings (`wings`) * | 3 | As the ears | | | | Back |
+| Hanging ornament, tassel, earring (`pendant`) | 3 | 0.35 → 0.25 | 0.05 | 0.20 | 5 mm. Beside the head, 10 mm | What it hangs against: hips, or head and neck |
+| Necklace (`necklace`) * | 3 | As the hanging ornament | | | | Chest |
+| Tail (`tail`) | 8 | 0.38 → 0.16 | 0 | 0.20 | Half its thickness | Legs |
+| Ribbon, cord (`ribbon`) | 4 | 0.70 → 0.50 | 0.02 | 0.35 | 10 mm | None. If it reaches the body, hips or chest |
+
+`*`: a starting point that no character has used yet. The others come from characters made with these tools. The ears, and the ornament beside the head, were tried on the template with shaking, nodding and tilting of the head, and did not sink into it.
+
+- The last joint only marks the end of the tip. Its own values are not used.
+- The radius must cover half the thickness of the part and how far the collider lies inside the surface. An ornament 7 mm thick beside the head, with a radius of 5 mm, sank 3 mm into the hair where the colliders were up to 13 mm inside it. Follow the head with several capsules instead of 1 or 2 spheres.
+- Hair: 8 chains at the sides and back, and one for each strand of the bangs and beside the face.
 - Skirt: 16 bone chains, one every 22.5 degrees, from the waist to the hem. With 10, the legs come out between them. Name them in the order around the hem, with a number at the end (`skirt` in [Which check covers what](pipeline.md#which-check-covers-what)).
 - Split the weights of the surface between the 2 bone chains closest in direction (`spread`). If you attach it to only one, it looks folded at the border between bone chains.
-- For a tail tied high, use a stiffness of 1.5 and include the head in the colliders (because it is one bone chain and its root is away from the head). Give the overlay copy of the eyebrows on the bangs the same weights as the bangs.
-- Colliders: neck and shoulders (for the hair); thighs, shins and hips (for the skirt). Make them slightly thinner than the real body, and place them inside the surface. Do not include the head and arms in the colliders for loose hair. With the head, the strands jump. With the arms, the hair is knocked away every time a hand moves.
+- For a tail of hair tied high, use a stiffness of 1.5 and include the head in the colliders (because it is one bone chain and its root is away from the head). Give the overlay copy of the eyebrows on the bangs the same weights as the bangs.
+- Make the colliders slightly thinner than the real body, and place them inside the surface. Do not include the head and arms in the colliders for loose hair. With the head, the strands jump. With the arms, the hair is knocked away every time a hand moves.
 
-| | Stiffness | Gravity | Drag | Collision radius |
-|---|---|---|---|---|
-| Hair at the sides and back | 1.10 | 0.10 | 0.50 | 10 mm |
-| Hair beside the face | 1.30 | 0.10 | 0.50 | 10 mm |
-| Bangs | 2.0 | 0.10 | 0.50 | 6 mm |
-| Skirt | 0.90 | 0.25 | 0.55 | 22 mm |
+### What the springs cannot prevent
+
+Only the joints stay out of the colliders, each as a ball of its collision radius. So these still happen, and the automated tests do not show all of them. Look for them in the images of the motions.
+
+- Swinging parts go through each other, such as hair through a ribbon. Keep them apart in the shape, or keep one of them still.
+- The surface sinks in between two joints or two bone chains. Add joints or chains, or make the radius larger.
+- An arm or a leg goes into a part that does not touch it, or that cannot move away fast enough or is held between two colliders. Fix the shape or the motion ([When the peak pokes through](motion.md#when-the-peak-pokes-through)).
 
 ## Accessories (`accessories.py`)
 
@@ -354,6 +411,7 @@ Match the accessory sample (`design/accessory-<accessory>.png`). If there is non
 - Keep the triangle count of all the accessories together below 11,000 (`<name>.test.ts` fails otherwise). The triangle count of `sculpt` is about "surface area ÷ (0.43 × `h` squared)". A hair clip 5 cm long made with `h` 0.45 mm has about 10,000 triangles.
 - Bevel or round the edges, and measure the thickness from the side frame of the sample. If you match only the front view, it looks like a board from the diagonal.
 - Draw lines thinner than 0.5 mm in the texture instead of making them shapes. For the shading of large surfaces, put only the shading levels drawn in the sample into the texture.
+- If the accessory swings, its bone chain is already there from the `weights` step ([Record of the swinging parts](#record-of-the-swinging-parts)). Give the surface the weights of that chain.
 - Start the node names with `Accessory` (`AccessoryRibbon`). The viewer uses this name to put them on and take them off.
 - Use materials separate from those of the body. If they share a material, a part remains when the accessory is taken off.
 - Decide the position from the direction and height on the hair surface (`hair.at`). When you fix the shape of the hair, the accessory follows.
@@ -401,4 +459,4 @@ The format is JSON with the following items. The names and choices are the same 
 | From the diagonal, the face looks flat or the eyes look sunken | The depth was decided only from the front design sheet. Look at the values and images for each direction in `ningyo model:check <name> head` |
 | The neck is too thick or too thin | The design sheets do not show it, because the collar and hair hide it. Compare it with the reference |
 | Skin appears as dots on the clothes | The body pokes through. Cut away the hidden skin, or push the clothes outside the reference |
-| The file changes every time you rebuild | The random seed is not fixed, or a process has an undefined order (sets, the order of parallel processing) |
+| The file changes every time you rebuild | The random seed is not fixed, or a process has an undefined order (sets, the order of parallel processing). `ningyo model:build <name> --fresh` prints the names of the parts that come out different |

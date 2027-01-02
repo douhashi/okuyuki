@@ -64,11 +64,10 @@ save("flipped.vrm", face=(0, 2, 1, 0, 2, 3))
 save("painted.vrm", dot=1)
 save("turned.vrm", turn=1e-7)
 work = step.Work("mini")
-work.passed("reference", {})
+work.passed("reference", {}, work.hashes("reference"))
 step.VERSION = "0.0.1"
-work.passed("final", {"triangle count": 1.0})
-work.done["final"]["visual_review"] = {"verdict": "approve", "note": "no flaws"}
-work.write()
+work.passed("final", {"triangle count": 1.0}, work.hashes("final"))
+work.write("final", lambda old: old | {"visual_review": {"verdict": "approve", "note": "no flaws"}})
 `;
 
 const timeout = 120_000;

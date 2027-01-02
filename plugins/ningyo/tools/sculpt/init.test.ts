@@ -198,7 +198,7 @@ export const CLIPS: Clip[] = [standing("shared")("Own Nod", 1, [])];`,
 import { checkClear, checkVrm } from "@ningyo/model/check-vrm.ts";
 checkVrm("vrm", "lost.vrm", []);
 checkClear("clear", "lost.vrm", "tail", "shoulder", ["own-nod"]);
-checkStrain("lost", {});
+checkStrain("lost", { pairs: [], skin: [], close: [] });
 `,
       );
       write(
@@ -225,6 +225,32 @@ checkStrain("lost", {});
       ])
         expect(seen.map(([, , name]) => name).join("\n")).toContain(name);
       expect(seen.filter(([, ms]) => ms !== String(limit))).toEqual([]);
+    });
+
+    test("refuses a poke-through kept without a reason, and limits for the number of triangles, also without the VRM", {
+      timeout,
+    }, async () => {
+      write("characters/lost/motions.json", {
+        idle: { id: "own-nod", expression: "", exprWeight: 0, blink: "auto" },
+        motions: {},
+      });
+      const files = {
+        kept: `{ pairs: ["Skin/Cloth"], skin: ["Skin"], close: [], kept: [{ motion: "own-nod", pair: "Skin/Cloth", mm: 50, seconds: 1, why: " " }] }`,
+        counted: `{ "Skin/Cloth": 0 }, { "own-nod": { "Skin/Cloth": 20 } }`,
+      };
+      for (const [name, settings] of Object.entries(files))
+        write(
+          `characters/lost/${name}.test.ts`,
+          `import { checkStrain } from "@ningyo/model/check-strain.ts";
+checkStrain("lost", ${settings});
+`,
+        );
+      const { code, out } = await run("test", "characters/lost");
+      rmSync(join(project, "characters/lost"), { recursive: true });
+      expect(code, out).not.toBe(0);
+      expect(out).toContain("kept own-nod Skin/Cloth: it has no reason (why)");
+      expect(out).toContain("goes to pairs without a number");
+      expect(out).toMatch(/2 failed/);
     });
 
     test("finds a type error", { timeout }, async () => {

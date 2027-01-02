@@ -20,6 +20,7 @@ The single source of truth for the terms used in the documents, the skills, the 
 | waive | A verdict. The person who ordered the model decided to ship it with a flaw left in |
 | limit | The lowest or highest value a measurement may have to pass. The defaults are in `tools/sculpt/limits.json` |
 | source hash | The hash of the files a check depends on. If it no longer matches the record, the step needs a re-check |
+| handoff | The 4 lines an agent passes to the newly started agent that continues its work: `To fix`, `Tried`, `Current values` and `Images to look at` (see [Handing work to a new agent](pipeline.md#handing-work-to-a-new-agent)) |
 | project | The user's repository, which holds the character profiles, design sheets, models and motions |
 | consuming app | An app that loads the finished VRM and motions and shows them |
 | template | The starting files copied into a new project or a new character |
@@ -45,6 +46,8 @@ The single source of truth for the terms used in the documents, the skills, the 
 | area | A part of the model that a comparison looks at: `body`, `head`, `expressions` or the name of a body part |
 | texture | An image applied to a surface |
 | image | A picture that a check or a capture outputs, to be looked at |
+| single image | An image of one direction, before the images are arranged in one |
+| `changed`, `new`, `same` | What the capture tools say about an image, compared with the file that was there before |
 | hair strand | One bundle of hair, made as its own surface |
 | overlay copy | A copy of the eyebrows and other face lines, drawn over the hair so that the bangs do not hide them |
 | outline | The line at the edge of a shape. The MToon outline |
@@ -60,3 +63,4 @@ The single source of truth for the terms used in the documents, the skills, the 
 | anticipation | A small move in the opposite direction before a motion starts |
 | overshoot | Going slightly past a pose and coming back |
 | poke-through | One surface showing through another, such as skin through cloth |
+| visible length | How much of the line where two surfaces cross can be seen from outside (mm). It decides whether a poke-through passes |

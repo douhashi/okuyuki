@@ -1,4 +1,4 @@
-// Checks all motions that a model uses. It looks at whether they match the table in the character profile, the decision record for each role, broken poses, gaps and sinking where a hand touches, the values that show the character's manner, and the difference from the motions of other characters. If something is outside its limit, it exits with code 1.
+// Checks all motions that a model uses. It looks at whether they match the table in the character profile, the decision record for each role, broken poses, gaps and sinking where a hand touches, the values that show the character's manner, the pose at the peak of custom motions, and the difference from the motions of other characters. If something is outside its limit, it exits with code 1.
 // Usage: ningyo run tools/motion/review.ts <model name> (needs the VRM and the motions)
 // The format of the decision record (characters/<model name>/motions-review.json) is in docs/motion.md#decision-record.
 import { existsSync, readFileSync } from "node:fs";
@@ -13,6 +13,7 @@ import {
   unsound,
 } from "./inspect.ts";
 import { apartOf, MANNERS, type Manner, mannerOf } from "./manner.ts";
+import { misshapen, type Peak, readPeak } from "./peak.ts";
 import { modelOf, restOf } from "./rest.ts";
 import type { Rest } from "./rig.ts";
 import {
@@ -33,7 +34,7 @@ type Ranges = Partial<Record<keyof Manner, [number, number]>>;
 export interface Review {
   /** The ranges that every custom motion must be in. */
   manner: Ranges;
-  /** The decision for each role. manner has the ranges that differ only for that role. touch has the places where a hand stops while touching. */
+  /** The decision for each role. manner has the ranges that differ only for that role. touch has the places where a hand stops while touching. peak has the pose decided from the drawing, and every custom motion needs it. */
   roles: Record<
     string,
     {
@@ -41,6 +42,7 @@ export interface Review {
       why: string;
       manner?: Ranges;
       touch?: Contact[];
+      peak?: Peak;
     }
   >;
 }
@@ -67,6 +69,13 @@ export const ownerOf = (model: string) =>
   read(`docs/business/${model}.md`).match(
     /^Character\b.* defined in \[`([a-z0-9-]+)\.md`\]\(\1\.md\)\./m,
   )?.[1] ?? model;
+
+/** What is wrong in the written peak of a role. */
+const wrongPeak = ({ peak, touch = [] }: Review["roles"][string]) =>
+  misshapen(
+    peak,
+    touch.flatMap(({ hand }) => hand || []),
+  );
 
 /** Compare the set and the record with the table in the character profile. Lists what to fix. */
 export function mismatches(
@@ -110,10 +119,12 @@ export function mismatches(
       bad.push(
         `${role}: the record says "${note.use}", but ${id} is a ${use} motion`,
       );
-    if (use === "custom" && !Object.keys(review.manner).length)
+    if (use === "shared") continue;
+    if (!Object.keys(review.manner).length)
       bad.push(
         `${role}: this is a custom motion, but the ranges of the character (manner) are empty`,
       );
+    bad.push(...wrongPeak(note).map((reason) => `${role}: ${reason}`));
   }
   for (const role of Object.keys(review.roles))
     if (!used[role])
@@ -216,6 +227,7 @@ export async function measure(
     other,
     apart: apartOf(rest, motion, readMotion(fileOf(other))),
   }));
+  let peaks: string[] = [];
   if (roles[role]?.use === "custom") {
     bad.push(...outOfManner(got, { ...manner, ...roles[role].manner }));
     for (const { other, apart } of others)
@@ -223,6 +235,13 @@ export async function measure(
         bad.push(
           `the difference from ${other} of another character is ${apart.toFixed(1)} degrees (make it ${APART} degrees or more)`,
         );
+    // What is wrong in the writing is reported by mismatches
+    const { peak } = roles[role];
+    if (peak && !wrongPeak(roles[role]).length) {
+      const pose = readPeak(rest, motion, peak);
+      peaks = pose.values;
+      bad.push(...pose.bad);
+    }
   }
   const contacts = [];
   for (const contact of roles[role]?.touch ?? []) {
@@ -231,7 +250,7 @@ export async function measure(
     bad.push(...outOfTouch(contact, reach));
   }
   const nearest = Math.min(...others.map(({ apart }) => apart));
-  return { values: { ...got, nearest }, contacts, bad };
+  return { values: { ...got, nearest }, contacts, peaks, bad };
 }
 
 async function main(model: string) {
@@ -249,12 +268,14 @@ async function main(model: string) {
       const {
         values,
         contacts,
+        peaks,
         bad: wrong,
       } = await measure(model, rest, role, id, review);
       for (const { contact, reach } of contacts)
         lines.push(
           `${role}, contact ${contact.hand}→${contact.on} (${contact.time.join(" to ")} s): gap ${reach.gap.toFixed(1)}mm, sink ${reach.sink.toFixed(1)}mm${contact.past ? `, ${contact.past.bone}: ${reach.past.toFixed(1)}mm past the center` : ""}`,
         );
+      for (const peak of peaks) lines.push(`${role}, peak: ${peak}`);
       table[role] = { id, use: review.roles[role]?.use ?? "" };
       for (const [key, value] of Object.entries(values))
         table[role][key] = Math.round(value * 100) / 100;

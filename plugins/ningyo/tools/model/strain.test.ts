@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { measure, type Surface, sink, triangles } from "./strain.ts";
+import { dressed, NAMINGS, raised, ring, wearing } from "./fixture.ts";
+import { measure, type Surface, sink, strained, triangles } from "./strain.ts";
 
 /** The triangles (9 numbers each) of a strip that follows the line of [x, z] points (m) and is wide in y. A strip that goes toward +x faces +z. */
 function strip(line: number[][], wide = 0.04) {
@@ -33,6 +34,8 @@ function surface(material: string, position: number[]): Surface {
     index,
     bone: index.map(() => "hips"),
     moved: Float32Array.from(position),
+    double: false,
+    clear: false,
   };
 }
 
@@ -115,4 +118,41 @@ test("without starting triangles, sink looks at every vertex", () => {
   const surfaces = covered(FLOATING, dip(0.02));
   const [part, cover] = ["Part", "Cover"].map((m) => triangles(surfaces, m));
   expect(sink(part, cover).depth).toBeCloseTo(43, 3);
+});
+
+/** What the surfaces on the bones are in the middle of a motion that raises the left leg: the vertices, the crossings, and the vertices that follow only this node. */
+async function moving(json: ReturnType<typeof wearing>, node: number) {
+  const seen: { cloth: Float32Array; pairs: number; part: Float32Array }[] = [];
+  const only = `Cloth@^${json.nodes[node].name.replace(".", "\\.")}$`;
+  await strained(dressed(json), raised("left", 60), [0.5], (surfaces) => {
+    seen.push({
+      cloth: triangles(surfaces, "Cloth"),
+      pairs: measure(surfaces, "Cloth/Skin").value,
+      part: triangles(surfaces, only),
+    });
+  });
+  expect(seen).toHaveLength(1);
+  return seen[0];
+}
+
+test.each(NAMINGS)(
+  "bones with %s in their names move the surfaces as plain names do, and @ selects them by the names in the file",
+  async (_, naming) => {
+    const plain = wearing(ring("Hem"));
+    const node = plain.nodes.findIndex((n) => n.name === "leftLowerLeg");
+    const expected = await moving(plain, node);
+    expect(expected.pairs).toBeGreaterThan(0);
+    expect(expected.part).toHaveLength(9);
+    expect(await moving(wearing(ring("Hem"), { naming }), node)).toEqual(
+      expected,
+    );
+  },
+);
+
+test("a surface that follows a bone outside the scene stops the check", async () => {
+  const json = wearing([]);
+  const node = json.nodes.push({ name: "lost" }) - 1;
+  await expect(
+    strained(dressed(json), raised("left", 0), [0.5], () => {}),
+  ).rejects.toThrow(`node ${node} "lost" is not in the scene`);
 });

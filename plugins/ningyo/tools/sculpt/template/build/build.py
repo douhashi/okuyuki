@@ -7,12 +7,13 @@
 Change only values: NAME (the display name stored in the VRM), and the colors, shading and outline thickness of the materials. When you add a part, add one line to head, locks or dressed.
 Do not touch (computed): how the weights are copied, and the export.
 
-Rebuild with `ningyo model:build <name>`. To run this file directly, pass the path of the VRM to write.
+head, locks and dressed are only run again when something they are made from has changed (docs/pipeline.md#reusing-the-parts-that-did-not-change of the tools). Pass them everything they need as arguments.
+Rebuild with `ningyo model:build <name>`. Add `--fresh` to rebuild everything. To run this file directly, pass the path of the VRM to write.
 """
 
+import copy
 import os
 import sys
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -21,7 +22,7 @@ import numpy as np
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(os.environ.get("NINGYO_ROOT") or Path(__file__).resolve().parents[3]) / "tools/sculpt"))
 
-import places  # noqa: F401 sets the location of the cache, so import it before the modules that use numba
+import reuse  # sets the location of the caches and watches which files are read, so import it before the modules below
 import body
 import dress_art
 import face
@@ -154,10 +155,10 @@ def dressed(sk, tips):
 def main(out):
     meta = terms.meta(NAME, Path(__file__).resolve().parents[1].name)  # do not start the long modeling with missing settings
     sk, tips = skeleton.build()
+    still = copy.deepcopy(sk)  # without the bones of the hair, so that the face and the body are not made again when the hair changes
     chains = swing.build(sk)
-    with ProcessPoolExecutor(3) as pool:  # the face, hair and body do not depend on each other, so make them in parallel
-        jobs = {"Face": pool.submit(head, sk), "Hair": pool.submit(locks, sk), "BodyMesh": pool.submit(dressed, sk, tips)}
-        made = {name: job.result() for name, job in jobs.items()}
+    # The face, hair and body do not depend on each other. To make hair that lies on the clothes, call reuse.make again with the clothes as an argument
+    made = reuse.make({"Face": (head, still), "Hair": (locks, sk), "BodyMesh": (dressed, still, tips)})
     parts = {name: p.items for name, p in made.items()}
     # The nails are separate surfaces on the fingers. In the body mesh each finger is one connected surface, so keep the nails apart
     parts["Nails"] = [item for item in parts["BodyMesh"] if item[0] == "Nail"]

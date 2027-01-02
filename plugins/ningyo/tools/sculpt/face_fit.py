@@ -24,10 +24,12 @@ from quality import Glb, verdict
 
 EAR = -0.015  # depth of the border that leaves out the ears and what is behind them (m)
 # Limits after fitting (mm)
-LIMITS = {"eye corner error (max)": 0.1, "outline error (mean)": 1.0, "profile error (mean)": 1.0, "chin ahead of the profile above it": 5}
+LIMITS = {"eye corner error (max)": 0.1, "outline error (mean)": 1.0, "profile error (mean)": 1.0, "chin ahead of the profile above it": 5, "chin tip behind the profile above it": 20}
 LEAST = 5  # the number of points that a smooth curve needs
 # How far apart `low` and the upper end of a range must be, so that there are LEAST points between them (m)
 ROOM = {"ear": 0.024, "brow": 0.025}
+ABOVE = 0.012, 0.020  # the heights above the chin tip whose profile the chin is compared with (m)
+NECK = 0.015  # a side view that is farther than this behind the profile above the chin shows the neck, not the chin (m)
 
 
 def load(path):
@@ -85,18 +87,40 @@ def landmarks(v, f):
     return {"middle": middle, "eye": corners(v, eye), "nose": middle[np.argmax(v[middle, 2])], "chin": chin, "lip": lip}
 
 
+def front(p, low, high):
+    """The depth of the frontmost point of the skin p on the center line between the heights low and high. Not finite if there are no points."""
+    z = p[(np.abs(p[:, 0]) < 0.005) & (p[:, 2] > 0) & (p[:, 1] > low) & (p[:, 1] < high), 2]
+    return z.max() if len(z) else np.nan
+
+
 def jut(p, chin):
-    """How far the chin tip is ahead of the profile just above it (mm). p has points of the skin, and chin is the height of the chin tip. Not finite if there are no points to compare."""
-    p = p[(np.abs(p[:, 0]) < 0.005) & (p[:, 2] > 0)]
-    front = lambda low, high: p[(p[:, 1] > chin + low) & (p[:, 1] < chin + high), 2].max(initial=-np.inf)
-    tip, above = front(-0.020, 0.010), front(0.012, 0.020)
-    return float(tip - above) * 1000 if np.isfinite([tip, above]).all() else np.nan
+    """How far the chin is ahead of the profile just above it (mm). p has points of the skin, and chin is the height of the chin tip. Not finite if there are no points to compare."""
+    return float(front(p, chin - 0.020, chin + 0.010) - front(p, *np.add(chin, ABOVE))) * 1000
 
 
-def close(marks, upper, count, what):
-    """Stop because there are too few points between the marks `low` and upper to fit the face."""
+def recess(p, tip):
+    """How far the chin tip is behind the profile just above it (mm). p has points of the skin, and tip is the position of the chin tip. Not finite if there are no points to compare. jut does not show this, because it looks at the frontmost point around the chin tip, which stays in place when only the tip goes back."""
+    return float(front(p, *np.add(tip[1], ABOVE)) - tip[2]) * 1000
+
+
+def close(marks, upper, count, what, neck=-np.inf):
+    """Stop because there are too few points between the marks `low` and upper to fit the face. neck is the height up to which the side views show the neck."""
     low, high, room = marks["low"], marks[upper], ROOM[upper]
+    if neck > low:
+        sys.exit(f"✗ `{upper}` ({high:g} m) of body.face.marks is too close to the neck: the side views show the neck below {neck:.4f} m, there are {count} {what} from there to `{upper}`, and {LEAST} are needed. Lowering `low` ({low:g} m) does not help. Raise `{upper}` above {neck + room:.4f} m")
     sys.exit(f"✗ `low` ({low:g} m) and `{upper}` ({high:g} m) of body.face.marks are too close: there are {count} {what} between them, and {LEAST} are needed. `{upper}` is {(high - low) * 1000:.1f} mm above `low`, and must be more than {room * 1000:g} mm above it. Raise `{upper}` above {low + room:.4f} m, or lower `low` below {high - room:.4f} m")
+
+
+def sideline(drawing):
+    """The heights where the profile line is fitted, and its depth there. The heights where a side view shows the neck beside the chin are left out, because fitting the chin to the neck would pull it to the back."""
+    marks = drawing.face
+    heights = np.arange(marks["low"], marks["brow"], 0.002)
+    both = np.reshape([(-drawing.row("left", y, 0.16)[0][0], drawing.row("right", y, 0.16)[-1][1]) for y in heights], (-1, 2))
+    low, high = np.add(marks["chin"], ABOVE)
+    face = both[(heights > low) & (heights < high)].max(0, initial=-np.inf)
+    neck = np.flatnonzero((heights < low) & (both < face - NECK).any(1))
+    start = neck[-1] + 1 if len(neck) else 0
+    return heights[start:], both[start:].mean(1)
 
 
 def widths(drawing):
@@ -146,17 +170,18 @@ def main(config, model, out):
     v = first(v)
     ratio = [v.copy()]
     heights, goal = widths(drawing)
-    side = np.arange(art["low"], art["brow"], 0.002)
-    line = np.reshape([(drawing.row("left", y, 0.16)[0][0], drawing.row("right", y, 0.16)[-1][1]) for y in side], (-1, 2))
-    line = (line[:, 1] - line[:, 0]) / 2
+    side, line = sideline(drawing)
+    low = side[0] if len(side) else art["low"]
+    if low > art["low"]:
+        print(f"the profile line is fitted from {low:.4f} m up, not from `low` ({art['low']:g} m), because the side views show the neck below that")
 
     def profile(v):
         """The vertices of the center line in the range where the profile line is fitted, one for each height from the bottom up, and their heights. Stops with the reason if there are too few."""
         m = middle[np.argsort(v[middle, 1])]
-        m = m[(v[m, 1] > art["low"]) & (v[m, 1] < side.max(initial=art["low"]))]
+        m = m[(v[m, 1] > low) & (v[m, 1] < side.max(initial=low))]
         ys, k = np.unique(v[m, 1].round(5), return_index=True)
         if len(ys) < LEAST:
-            close(art, "brow", len(ys), "points of the shared head to fit to the profile line")
+            close(art, "brow", len(ys), "points of the shared head to fit to the profile line", low)
         return m[k], ys
 
     links = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
@@ -213,7 +238,7 @@ def main(config, model, out):
     m = middle[np.argsort(v[middle, 1])]
     deep = np.interp(side, v[m, 1], v[m, 2]) - line
     print(f"scaled the reference by {scale:.3f}. Profile error: max {np.abs(deep).max() * 1000:.1f}mm")
-    bad = verdict({"eye corner error (max)": miss.max(), "outline error (mean)": np.abs(wide).mean() * 1000, "profile error (mean)": np.abs(deep).mean() * 1000, "chin ahead of the profile above it": jut(v, art["chin"])}, LIMITS)
+    bad = verdict({"eye corner error (max)": miss.max(), "outline error (mean)": np.abs(wide).mean() * 1000, "profile error (mean)": np.abs(deep).mean() * 1000, "chin ahead of the profile above it": jut(v, art["chin"]), "chin tip behind the profile above it": recess(v, v[chin])}, LIMITS)
     move = np.abs(v - ratio[0])
     for y in np.arange(art["chin"] + 0.01, art["brow"] + 0.06, 0.01):
         half = lambda p: edge(p, y)[0] * 1000

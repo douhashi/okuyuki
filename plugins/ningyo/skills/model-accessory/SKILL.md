@@ -30,7 +30,8 @@ There is no shared reference for accessories. **The sample takes the place of th
 2. In `accessories` of `art.json`, write the frames, scale and directions of the sample. Besides the front, always include a direction that shows the thickness and one that shows the back or the clasp. Leave out of the frame any place that changes to fit the body (such as the length of a band around the wrist). Write the reason for leaving it out in `journal.md`. Put the edge of the frame where both the sample and the model are cut off. If only one of them has its end inside the frame, the outline error jumps up.
    - Use `only` when the sample frame shows nothing but that material. Other materials are not removed from the sample side.
 3. Work in this order: outer shape → thickness → joints between parts → color → fine patterns. Measure the colors from the sample. Do not choose them by eye.
-4. After each fix, build with `ningyo model:build $ARGUMENTS` and measure with `ningyo run tools/sculpt/accessory_check.py`.
+4. If `swing-review.json` says that the accessory swings, attach its surface to the bone chain made in the `weights` step. If it should swing but has no chain, go back to `weights`: the record and the VRM must match.
+5. After each fix, build with `ningyo model:build $ARGUMENTS` and measure with `ningyo run tools/sculpt/accessory_check.py`.
 
 ## 4. Verify
 

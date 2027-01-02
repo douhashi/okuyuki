@@ -82,7 +82,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.environ["NINGYO_ROOT"] + "/tools/sculpt")
 import cv2
 import numpy as np
-from quality import Glb, face, judge, limits, main, paint
+from quality import Glb, face, judge, limits, main, outline, paint, views
 from vrm import Writer, material
 
 GROUND = 224
@@ -106,14 +106,18 @@ def save(path, boxes):
 
 
 def caught(check):
-    """What a check returns, and the names of the values outside the limits."""
+    """What a check returns, the names of the values outside the limits, and which of them could not be measured."""
     with contextlib.redirect_stdout(io.StringIO()) as shown:
         bad = check()
-    return {"bad": bool(bad), "failed": [line[2:].split(": ")[0] for line in shown.getvalue().splitlines() if line.startswith("✗")]}
+    failed = [line[2:].split(": ") for line in shown.getvalue().splitlines() if line.startswith("✗")]
+    return {"bad": bool(bad), "failed": [name for name, _ in failed], "unmeasured": [name for name, why in failed if why.startswith("could not be measured")]}
+
+
+finite = lambda values: {k: float(v) if np.isfinite(v) else None for k, v in values.items()}
 `;
 
 /** A body with a white shirt that has exactly the color of the background, and a tail of hair behind it. The tail is joined to the body at the top and at the bottom, so the side views show the background between them. The left view closes that gap, and the right view leaves it open by a thin slit. An arm on the hip closes a gap in both the front and the back view. */
-const FIGURE = `${HEAD}
+const FIGURES = `${HEAD}
 K = 0.002
 NAVY, WHITE, GOLD = (50, 60, 110), (GROUND,) * 3, (200, 150, 60)
 VIEWS = {"front": ((1, 0, 0), (0, 0, 1)), "left": ((0, 0, -1), (1, 0, 0)), "back": ((-1, 0, 0), (0, 0, -1)), "right": ((0, 0, 1), (-1, 0, 0))}
@@ -131,6 +135,8 @@ ARM = [
     ("Shoulder", (0.12, 1.3, -0.03), (0.3, 1.4, 0.03), {"color": NAVY}),
     ("Hand", (0.12, 0.7, -0.03), (0.3, 0.8, 0.03), {"color": NAVY}),
 ]
+MARKS = {"chin": 1.0, "eye": [[0.03, 1.32], [0.06, 1.42]], "tip": 0.09}
+head = lambda top, eye: [("Skin", (-0.125, 1.25, -0.09), (0.125, top, 0.09), {"color": (250, 226, 214)}), ("Eye", (-0.13, 1.34, 0.04), (0.13, eye, 0.06), {"color": (91, 117, 194)})]
 SHEER = [("Sheer", (-0.25, 0.1, -0.1), (0.25, 1.1, 0.1), {"color": (150, 90, 200), "alpha": "BLEND", "opacity": 0.6})]
 
 
@@ -148,19 +154,36 @@ def draw(boxes, slit=False):
     return sheet
 
 
-def check(model, sheet, told=(), settings={}):
+def prepare(model, sheet, told=(), settings={}):
+    """Write the model and the design sheet, and return the settings."""
     save("model.vrm", model)
     cv2.imwrite("sheet.png", sheet)
-    views = {n: {"middle": 300 + 600 * i, "across": a, "toward": t} for i, (n, (a, t)) in enumerate(VIEWS.items())}
-    views["front"]["open"] = told
-    Path("art.json").write_text(json.dumps({"image": "sheet.png", "metres_per_pixel": K, "ground": 800, "hands": 1, "skip": [], "views": views, "face": {"iris": "#5b75c2"}} | settings))
-    got = caught(lambda: main("model.vrm", "art.json", "result.json"))
-    return got | {"values": {k.removeprefix("turnaround / "): v for k, v in json.loads(Path("result.json").read_text()).items()}}
+    frames = {n: {"middle": 300 + 600 * i, "across": a, "toward": t} for i, (n, (a, t)) in enumerate(VIEWS.items())}
+    frames["front"]["open"] = told
+    return {"image": "sheet.png", "metres_per_pixel": K, "ground": 800, "hands": 1, "skip": [], "views": frames, "face": {"iris": "#5b75c2"}, "body": {"face": {"marks": MARKS}}} | settings
+
+
+def check(model, sheet, told=(), settings={}, part=None):
+    Path("result.json").unlink(missing_ok=True)  # so that only a comparison that was finished has a result
+    Path("art.json").write_text(json.dumps(prepare(model, sheet, told, settings)))
+    got = caught(lambda: main("model.vrm", "art.json", "result.json", part=part))
+    return got | {"values": finite({k.removeprefix("turnaround / "): v for k, v in json.loads(Path("result.json").read_text()).items()})}
+
+
+def profile(model, sheet, settings={}):
+    """The values of the left view, with the skin and the iris in the profile."""
+    art = prepare(model, sheet, settings=settings)
+    art["views"]["left"]["face"] = [1.2, 1.5]
+    return finite(views(Glb("model.vrm"), art, Path("."), [], True, False)["left"])
 
 
 moved = lambda boxes, *by: [(n, np.add(low, by), np.add(high, by), look) for n, low, high, look in boxes]
 fill = [("Fill", (-0.03, 0.5, -0.19), (0.03, 1.2, -0.08), {"color": GOLD})]
-tail, arm, sheer = draw(BODY + TAIL, slit=True), draw(BODY + ARM), draw(BODY + SHEER)
+tail = draw(BODY + TAIL, slit=True)
+`;
+
+const FIGURE = `${FIGURES}
+arm, sheer = draw(BODY + ARM), draw(BODY + SHEER)
 out = {
     "body": check(BODY, draw(BODY)),
     "bodyMoved": check(moved(BODY, 0.03, 0, 0), draw(BODY)),
@@ -168,6 +191,8 @@ out = {
     "tailFilled": check(BODY + TAIL + fill, tail),
     "tailFilledWhite": check(BODY + TAIL + [(*fill[0][:3], {"color": WHITE})], tail),
     "tailMoved": check(BODY + moved(TAIL, 0, 0.1, 0), tail),
+    "belowChin": check(BODY + moved(TAIL, 0, 0.1, 0), tail, part="body"),
+    "profile": {"values": profile(BODY + head(1.43, 1.38), draw(BODY + head(1.45, 1.4)))},
     "arm": check(BODY + ARM, arm, [[400, 300]]),
     "armFilled": check(BODY + ARM + [("Fill", (0.12, 0.8, -0.03), (0.3, 1.3, 0.03), {"color": WHITE})], arm, [[400, 300]]),
     "sheer": check(BODY + SHEER, sheer),
@@ -180,12 +205,36 @@ except AssertionError as e:
 print(json.dumps(out))
 `;
 
+/** The ground row as a fraction, and design sheets or models without an outline. */
+const EDGES = `${FIGURES}
+posed = BODY + moved(TAIL, 0, 0.1, 0)
+raised = lambda boxes: moved(boxes, 0, K / 2, 0)  # by half a pixel
+blank, half = np.full_like(tail, GROUND), {"ground": 800.5}
+worn, drawn = BODY + head(1.43, 1.38), draw(BODY + head(1.45, 1.4))
+shape = np.zeros((20, 20), bool)
+shape[5:15, 5:15] = True
+none = np.zeros_like(shape)
+print(json.dumps({
+    "whole": check(posed, tail),
+    "float": check(posed, tail, settings={"ground": 800.0}),
+    "half": check(raised(posed), tail, settings=half),
+    "wholeProfile": {"values": profile(worn, drawn)},
+    "halfProfile": {"values": profile(raised(worn), drawn, half)},
+    "noRange": check(BODY, draw(BODY), settings={"hands": -1}),
+    "nothing": check(BODY, blank, settings={"skip": [name for name, *_ in BODY]}),
+    "notDrawn": check(BODY, blank),
+    "outlines": [[str(float(v)) for v in outline(a, b, 1)] for a, b in ((none, none), (shape, none), (none, shape), (shape, shape))],
+}))
+`;
+
 type Checked = {
   bad: boolean;
   failed: string[];
-  values: Record<string, number>;
+  unmeasured: string[];
+  values: Record<string, number | null>;
 };
 const figure = once<Record<string, Checked> & { wrongPoint: string }>(FIGURE);
+const edges = once<Record<string, Checked> & { outlines: string[][] }>(EDGES);
 
 /** Run a script only once, by the first test that needs it. */
 function once<T>(script: string) {
@@ -209,6 +258,95 @@ test("white clothes with the color of the background are part of the body, as be
   expect(bodyMoved?.failed).toContain(
     "turnaround / front / outline error (mean mm)",
   );
+});
+
+/** The values of the comparison with the turnaround, in the order of the report. */
+const compared = (one?: Checked) =>
+  Object.entries(one?.values ?? {})
+    .filter(([name]) => !name.startsWith("mesh and weights"))
+    .map(([, value]) => value);
+const near = (values: (number | null)[]) =>
+  values.map((v) => (v === null ? v : expect.closeTo(v, 3)));
+
+test.each([
+  // For each view: overlap, outline error (mean and 95%) and color difference
+  [
+    "bodyMoved",
+    [
+      [0.77778, 25.8871, 30, 0],
+      [0.99092, 0.66104, 2, 0],
+      [0.77778, 25.8871, 30, 0],
+      [0.99092, 0.66104, 2, 0],
+    ],
+  ],
+  [
+    "tailMoved",
+    [
+      [1, 0, 0, 0],
+      [0.83213, 5.60495, 40, 0],
+      [1, 0, 0, 0],
+      [0.83357, 6.22581, 45.7002, 0],
+    ],
+  ],
+  [
+    "belowChin",
+    [
+      [1, 0, 0, 0],
+      [0.86679, 4.35939, 32, 0],
+      [1, 0, 0, 0],
+      [0.86917, 5.31377, 42, 0],
+    ],
+  ],
+  // The last 2 are the skin and the iris in the profile
+  ["profile", [[0.84622, 5.77428, 48, 0, 0.88636, 0.66667]]],
+])(
+  "with a whole ground row, %s has the same values as before",
+  {
+    timeout,
+  },
+  (name, kept) => {
+    expect(compared(figure()[name])).toEqual(near(kept.flat()));
+  },
+);
+
+test("the ground row may be a fraction, and the fraction counts for the position", {
+  timeout,
+}, () => {
+  const { whole, float, half, wholeProfile, halfProfile } = edges();
+  expect(compared(whole)).toHaveLength(16);
+  for (const one of [float, half])
+    expect(compared(one)).toEqual(near(compared(whole)));
+  expect(compared(wholeProfile)).toHaveLength(6);
+  expect(compared(halfProfile)).toEqual(near(compared(wholeProfile)));
+});
+
+test.each(["noRange", "nothing", "notDrawn"])(
+  "without an outline to compare (%s), the comparison is finished and fails with the names of the values",
+  { timeout },
+  (name) => {
+    const one = edges()[name];
+    expect(one?.bad).toBe(true);
+    for (const view of ["front", "left", "back", "right"]) {
+      // The side views are compared at any distance from the center, so they still have an outline without a range
+      if (name === "noRange" && ["left", "right"].includes(view)) continue;
+      for (const value of [
+        "outline error (mean mm)",
+        "outline error (95% mm)",
+        "color difference (median ΔE)",
+      ]) {
+        expect(one?.unmeasured).toContain(`turnaround / ${view} / ${value}`);
+        expect(one?.values[`${view} / ${value}`]).toBeNull();
+      }
+    }
+  },
+);
+
+test("the distance between two outlines is infinite if either is missing", {
+  timeout,
+}, () => {
+  const missing = ["inf", "inf"];
+  const same = ["0.0", "0.0"];
+  expect(edges().outlines).toEqual([missing, missing, missing, same]);
 });
 
 test("a gap that is closed in one view only is not filled, and a model with the same gap passes", {
@@ -310,7 +448,7 @@ def check(model, design):
     place = lambda x, y, z: ((x - 300) * K, CHIN + (400 - y) * K, z)
     save("model.vrm", [("Face", place(50, 450, 0), place(550, 0, 0.01), {"color": SKIN})] + [(n, place(x0, y1, 0.01), place(x1, y0, 0.011), {"color": color}) for n, x0, y0, x1, y1, color in EYES + model])
     values = {f"face / {n} / {k}": float(v) for n, m in face(Glb("model.vrm"), ART, Path("."), []).items() for k, v in m.items()}
-    return caught(lambda: judge(values, limits("design", {}))) | {"values": {k: v if np.isfinite(v) else None for k, v in values.items()}}
+    return caught(lambda: judge(values, limits("design", {}))) | {"values": finite(values)}
 
 
 out = {}

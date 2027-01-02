@@ -2,6 +2,7 @@
 // Usage: ningyo <command> [args...] (run ningyo help for the list)
 // The location of the tools and the way to resolve the libraries they import (resolve.ts) are put into environment variables here and passed to everything that is called. The user does not set them.
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -166,13 +167,18 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   "model:build": {
-    args: [NAME],
-    about: "rebuild the character's VRM in code",
+    args: [NAME, "[--fresh]"],
+    about:
+      "build the character's VRM in code. The parts that did not change since the last build are reused. With --fresh, everything is rebuilt",
     needs: ["project", "uv"],
-    run: (name) => {
+    run: (name, fresh) => {
+      if (fresh && fresh !== "--fresh")
+        return stop(`Usage: ningyo model:build ${NAME} [--fresh]`);
       const { at, vrm } = places(name);
       mkdirSync(join(at, "dist"), { recursive: true });
-      return script(join(at, "build/build.py"), [vrm]);
+      // The number of this build. What the same build already made may be used (reuse.py)
+      const env = { NINGYO_FRESH: fresh && randomUUID() };
+      return script(join(at, "build/build.py"), [vrm], { env });
     },
   },
   "model:check": {
@@ -214,6 +220,13 @@ const COMMANDS: Record<string, Command> = {
       "run the checks of a step, and if they pass, record it in characters/<name>/progress.json",
     needs: ["project", "uv", "libraries"],
     run: (...args) => step("pass", args),
+  },
+  "model:pass-all": {
+    args: [NAME],
+    about:
+      "pass every step in order with one rebuilt VRM, and stop at the first one that fails. Checks whose inputs have not changed are not run again",
+    needs: ["project", "uv", "libraries"],
+    run: (name) => step("pass-all", [name]),
   },
   "model:judge": {
     args: [NAME, "<approve|revise|waive>", "<note>"],
@@ -339,7 +352,7 @@ async function main([name = "help", ...args]: string[]) {
   const command = COMMANDS[name];
   const least = command.args.filter((arg) => arg.startsWith("<")).length;
   const many = command.args.some((arg) => arg.includes("..."));
-  if (args.length < least || (!many && args.length > least))
+  if (args.length < least || (!many && args.length > command.args.length))
     return stop(`Usage: ${["ningyo", name, ...command.args].join(" ")}`);
   if (lacks(command.needs)) return false;
   try {

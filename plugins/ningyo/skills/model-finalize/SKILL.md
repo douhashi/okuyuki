@@ -29,7 +29,7 @@ The source of truth for the procedure is [6. Finishing](../../docs/pipeline.md#6
 
 ## 4. Verify
 
-1. With the last VRM, run `ningyo model:pass $ARGUMENTS <step>` once more for every step, in order, up to `ningyo model:pass $ARGUMENTS final` (if the VRM is the same, the verdict of the visual review stays). Then check with `ningyo model:status $ARGUMENTS` that all 13 steps are `passed` and that no step is listed as checked with an older VRM. Also check that the stored VRM is the same file.
+1. Run `ningyo model:pass-all $ARGUMENTS`. It rebuilds every part of the VRM once and passes every step in order with it (if the VRM is the same, the verdict of the visual review stays). If it stops at a step, fix the cause, run `ningyo model:pass $ARGUMENTS <step>` for that step until it passes, and then run `ningyo model:pass-all $ARGUMENTS` again from the start. Checks whose inputs have not changed are reused, so this does not measure everything twice. Then check with `ningyo model:status $ARGUMENTS` that all 13 steps are `passed` and that no step is listed as checked with an older VRM. Also check that the stored VRM is the same file. Do not replace it with a VRM from a later `model:build`.
 2. Run `ningyo check` until it passes.
 3. Commit and open a PR. In the body, write the values, what you saw in the images from many directions, what is left, and what the project's rules ask for.
 4. **Stop here.** Merge only after the person who ordered the model approves the appearance. Delivery to the consuming app is done by that person, by the project's rules.

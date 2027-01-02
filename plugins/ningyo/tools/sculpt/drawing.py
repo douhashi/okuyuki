@@ -1,10 +1,13 @@
-"""Measures the outline at each height from the turnaround. Used by the tools that fit the references to the design sheets (fit.py and face_fit.py)."""
+"""Measures the outline at each height from the turnaround. Used by the tools that fit the references to the design sheets (fit.py and face_fit.py). quality.py tells the figures from the background with the same functions."""
 
 import json
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+SPECK = 400  # pixels of the turnaround. Smaller pieces and holes are dust or gaps between hair tips
+SAME = 0.8  # the ratio of a closed place that must be open in the opposite view. In the drawings of 4 characters, a real gap has 0.92 and white hair, clothes and shoes have less than 0.5
 
 # How the outline of the face is followed upward (m)
 TRACE = 0.006  # the length of the outline that foretells its next point
@@ -23,6 +26,41 @@ def flesh(q):
     return (q[:, 2] - q[:, 0] > 20) & (q[:, 2] > 170)
 
 
+def through(plain, views):
+    """The places inside the outlines of the drawn figures where the background shows, such as between an arm and the body. plain: where the turnaround has a color close to the background.
+
+    White clothes and hair can have exactly the color of the background, so the color cannot tell them apart. But the outline from the opposite direction is the same outline, mirrored. So a place where the figure in the opposite view leaves the background open is not the body in this view either.
+    A place that is closed in both views is told by a point inside it, in open of the settings.
+    """
+    _, label, stats, centers = cv2.connectedComponentsWithStats(plain.astype(np.uint8), connectivity=4)  # 0 is what is not plain
+    outside = {*label[0], *label[-1], *label[:, 0], *label[:, -1]} - {0}
+    told = set()
+    for x, y in (p for v in views.values() for p in v.get("open", [])):
+        assert 0 <= y < plain.shape[0] and 0 <= x < plain.shape[1] and plain[y, x], f"the point {[x, y]} in open of the settings does not have the color of the background"
+        told.add(label[y, x])
+    found, empty = np.isin(label, list(told)), np.isin(label, list(outside | told))
+    middles = np.array([v["middle"] for v in views.values()])
+    pairs = [next((o["middle"] for o in views.values() if np.allclose(o["across"], np.negative(v["across"]))), None) for v in views.values()]
+    for i in {*np.flatnonzero(stats[:, 4] > SPECK)} - outside - told - {0}:
+        x, y, w, h, size = stats[i]
+        view = np.abs(middles - centers[i][0]).argmin()
+        if pairs[view] is None:
+            continue
+        place = label[y : y + h, x : x + w] == i
+        rows, columns = np.nonzero(place)
+        mirrored = np.round(middles[view] + pairs[view] - (columns + x)).astype(int)
+        inside = (mirrored >= 0) & (mirrored < plain.shape[1])
+        if empty[rows[inside] + y, mirrored[inside]].sum() > SAME * size:
+            found[y : y + h, x : x + w] |= place
+    return found
+
+
+def filled(drawn, seen):
+    """The figures, as a mask. White clothes are close to the background color, so the outlines are filled, except the places where the background shows. drawn: where the color is not that of the background. seen: those places, from through()."""
+    shapes, _ = cv2.findContours(drawn.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    return cv2.drawContours(np.zeros(drawn.shape, np.uint8), [c for c in shapes if cv2.contourArea(c) > SPECK], -1, 1, -1).astype(bool) & ~seen
+
+
 class Drawing:
     """Measures the outline at each height from the turnaround."""
 
@@ -32,9 +70,8 @@ class Drawing:
         self.k, self.ground, self.views = art["metres_per_pixel"], art["ground"], art["views"]
         self.face = art["body"]["face"]["marks"]
         self.back = np.median(self.im[5:40, 5:200].reshape(-1, 3), 0)
-        m = (np.abs(self.im.astype(int) - self.back).sum(2) > 40).astype(np.uint8)
-        shapes, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-        self.mask = cv2.drawContours(np.zeros_like(m), [c for c in shapes if cv2.contourArea(c) > 400], -1, 1, -1).astype(bool)
+        drawn = np.abs(self.im.astype(int) - self.back).sum(2) > 40
+        self.mask = filled(drawn, through(~drawn, self.views))
         self.tall = (self.ground - np.flatnonzero(self.mask.any(1))[0]) * self.k  # height including the hair
 
     def alone(self, view):

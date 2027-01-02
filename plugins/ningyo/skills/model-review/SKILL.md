@@ -45,4 +45,6 @@ Prepare the images for the review.
    Not looked at: with the reason
    ```
 
-If there is even one serious flaw (a hole, poke-through, a flipped surface, eyes that do not close, a face that looks like another person), give `revise`.
+If there is even one serious flaw (a hole, a flipped surface, eyes that do not close, a face that looks like another person), give `revise`.
+
+Give `revise` for a poke-through only when it is over the limits of [Visible poke-through](../../docs/pipeline.md#visible-poke-through), or when you notice it at the normal display size and `kept` does not have it. Compare the reason (`why`) of each entry in `kept` with the image of that motion, second and direction. If the reason does not fit what you see, give `revise`.

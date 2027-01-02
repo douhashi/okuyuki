@@ -54,13 +54,17 @@ def legs(drawing, ys, cloth=0):
                 yield Aim("legs", f"legs {s}", 2, -1, y, -one[0][1] + cloth, 15, cloth > 0)
 
 
-def trunk(drawing, ys, cloth=0):
+def trunk(drawing, ys, cloth=0, widths=()):
+    """With widths measured by hand, [(height, width of the body without clothes)], the width is not read from the drawing. The depth always is."""
+    for y, width in widths:
+        for sign in (1, -1):
+            yield Aim("torso", "torso", 0, sign, y, sign * width / 2, 20)
     for y in ys:
         side = [q for q in drawing.row("left", y, 0.25) if q[1] - q[0] > 0.10]
         if len(side) == 1:
             yield Aim("torso", "torso", 2, 1, y, -side[0][0] - cloth, 20, cloth > 0)
             yield Aim("torso", "torso", 2, -1, y, -side[0][1] + cloth, 20, cloth > 0)
-        front = [q for q in drawing.row("front", y, 0.25) if q[0] < 0 < q[1]]
+        front = [] if widths else [q for q in drawing.row("front", y, 0.25) if q[0] < 0 < q[1]]
         if front and front[0][1] - front[0][0] < 0.27:  # the width is used only at heights where the arms appear apart from the body
             yield Aim("torso", "torso", 0, 1, y, front[0][1] - cloth, 20, cloth > 0)
             yield Aim("torso", "torso", 0, -1, y, front[0][0] + cloth, 20, cloth > 0)
@@ -82,15 +86,30 @@ def arms(drawing, want, part, xs, cloth=0):
                 yield Aim(part, f"arms {s}", 1, -1, sign * x, hit[0][0] + cloth, 20, cloth > 0, by=0)
 
 
+def checked(fit):
+    """The widths of the torso measured by hand. Stops with the reason when they cannot be used."""
+    for part in fit:
+        assert part == "torso" or "widths" not in fit[part], f"{part} of body.fit has widths, but only torso can have them"
+    torso = fit.get("torso", {})
+    widths = torso.get("widths", ())
+    for y, width in widths:
+        low, high = torso["range"]
+        assert low <= y <= high, f"the height {y} in widths of body.fit is outside the range of torso, {low} to {high}"
+        assert width > 0, f"the width {width} at the height {y} in widths of body.fit is not larger than 0"
+    return widths
+
+
 def aims(drawing, want, fit):
     """List the points to fit. want has the bone positions, and fit is body.fit of the settings.
 
     For each body part, fit has the section to fit (range) and the thickness of the cloth that covers it (cloth). Without cloth, the reference fits the outline exactly. With cloth, it is kept inside.
+    The torso can also have widths measured by hand (widths), for where hair or a bow hides its outline.
     Parts that are not in the settings are not fitted.
     """
+    widths = checked(fit)
     span = lambda part: (steps(*fit[part]["range"]), fit[part].get("cloth", 0)) if part in fit else ((), 0)
     yield from legs(drawing, *span("legs"))
-    yield from trunk(drawing, *span("torso"))
+    yield from trunk(drawing, *span("torso"), widths)
     for part in ("upper_arms", "forearms"):
         xs, cloth = span(part)
         yield from arms(drawing, want, part, xs, cloth)

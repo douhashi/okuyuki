@@ -63,15 +63,15 @@ ningyo check                        # checks that the model has no flaws when it
 Check out a version by its tag, and add `bin/` to `PATH`. Even without the skills, the same version of the tools runs with the same commands.
 
 ```sh
-git clone --depth 1 --branch v0.13.0 https://github.com/elfuse-jp/okuyuki.git ~/ningyo-0.13.0
-export PATH="$HOME/ningyo-0.13.0/plugins/ningyo/bin:$PATH"
+git clone --depth 1 --branch v0.13.1 https://github.com/elfuse-jp/okuyuki.git ~/ningyo-0.13.1
+export PATH="$HOME/ningyo-0.13.1/plugins/ningyo/bin:$PATH"
 ```
 
 In GitHub Actions, add the steps that check out the tools and install the libraries.
 
 ```yaml
 env:
-  NINGYO_REF: v0.13.0   # to move to a new version, change only this
+  NINGYO_REF: v0.13.1   # to move to a new version, change only this
 
 jobs:
   check:

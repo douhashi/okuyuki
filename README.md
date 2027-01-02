@@ -10,7 +10,7 @@ Give [Claude Code](https://github.com/anthropics/claude-code) the design sheets 
 - **A separate agent checks each modeling step.** One agent makes the part. Another agent checks it with numbers and images.
 - **Made from code, so you can rebuild it.** The same inputs and the same tools version give the same model. On a different kind of CPU, the file can differ slightly.
 
-https://github.com/user-attachments/assets/8fd5ba41-0010-4119-8a52-01813effa444
+https://github.com/user-attachments/assets/460a1eaf-0e5b-415b-b4c2-2be483d2c64f
 
 ```sh
 claude plugin marketplace add elfuse-jp/okuyuki
@@ -19,7 +19,7 @@ claude plugin install ningyo@okuyuki
 
 Restart Claude Code, open an empty folder, and run `/ningyo:project-setup`.
 
-![A model made with ningyo. From the left: front, waving, back, close-up of the face](plugins/ningyo/docs/images/model.webp)
+![A fox-eared character made with ningyo. From the left: front, dancing with one hand raised, back, close-up of the face](plugins/ningyo/docs/images/model.webp)
 
 ## For VTubers
 
@@ -39,7 +39,7 @@ Restart Claude Code, open an empty folder, and run `/ningyo:project-setup`.
 
 You talk with Claude Code, and it does the modeling.
 
-![The 11 steps from character art to a 3D avatar: art, measure, body, hands, clothes, face, eyes, hair, paint, bones and details. On the right, the finished avatar waves](images/steps.webp)
+![The 11 steps from character art to a 3D avatar: art, body, hands, clothes, face, eyes, hair, expressions, paint, bones and details. Measuring lines are drawn over the art. On the right, the finished avatar dances with both hands raised](images/steps.webp)
 
 - **It starts before the drawings.** It asks you questions until the character is clear, then writes an instruction for each drawing. Draw it yourself, commission an artist, or use any image tool.
 - **No 3D generation service is used.** The body, face, hair and clothes are measured from your design sheets and modeled step by step.

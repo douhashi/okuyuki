@@ -2,7 +2,7 @@
 
 Turns the design sheets of your character into a VRM 1.0 model that is ready to move, with motions that suit the character (VRMA). Claude Code models everything in code, and in each step one agent makes the part and another agent checks it. No 3D software to operate, and no 3D generation service.
 
-![Models made with this plugin](docs/images/model.webp)
+![A fox-eared character made with this plugin. From the left: front, dancing with one hand raised, back, close-up of the face](docs/images/model.webp)
 
 ## Installation
 

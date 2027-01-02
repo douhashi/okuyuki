@@ -10,7 +10,7 @@
 - **モデリングの工程ごとに、別のエージェントがチェックします。** パーツを作るエージェントとは別のエージェントが、数値と画像で確かめます。
 - **コードで作るので、同じモデルを作り直せます。** 入力とツールのバージョンが同じなら、同じモデルになります。CPU の種類が違うと、ファイルがわずかに変わることがあります。
 
-https://github.com/user-attachments/assets/8fd5ba41-0010-4119-8a52-01813effa444
+https://github.com/user-attachments/assets/460a1eaf-0e5b-415b-b4c2-2be483d2c64f
 
 ```sh
 claude plugin marketplace add elfuse-jp/okuyuki
@@ -19,7 +19,7 @@ claude plugin install ningyo@okuyuki
 
 インストールしたら Claude Code を再起動し、空のフォルダを開いて `/ningyo:project-setup` を実行してください。
 
-![ningyo で作ったモデル。左から、正面、手を振る姿、後ろ姿、顔のアップ](plugins/ningyo/docs/images/model.webp)
+![ningyo で作った、狐の耳のキャラクター。左から、正面、片手を上げて踊る姿、後ろ姿、顔のアップ](plugins/ningyo/docs/images/model.webp)
 
 ## VTuber の方へ
 
@@ -39,7 +39,7 @@ claude plugin install ningyo@okuyuki
 
 Claude Code と会話しながら進めます。モデリングは Claude Code の担当です。
 
-![キャラクターのイラストが 3D アバターになるまでの 11 の工程。イラスト、採寸、体、手、服、顔、目、髪、塗り、ボーン、細部。右側では、完成したアバターが手を振っている](images/steps.webp)
+![キャラクターのイラストが 3D アバターになるまでの 11 の工程。イラスト、体、手、服、顔、目、髪、表情、塗り、ボーン、細部。イラストには採寸の線が重ねてある。右側では、完成したアバターが両手を上げて踊っている](images/steps.webp)
 
 - **絵を描く前から手伝います。** キャラクターがはっきりするまで質問し、絵ごとに指示書を書きます。絵は自分で描いても、イラストレーターに依頼しても、好きな画像ツールで作ってもかまいません。
 - **3D 生成サービスは使いません。** 体、顔、髪、服を設定画から採寸し、順を追ってモデリングします。
